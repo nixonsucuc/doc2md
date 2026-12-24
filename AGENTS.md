@@ -1,6 +1,6 @@
 # AGENTS.md — doc2md
 
-Converts documents to LLM-ready Markdown. One file, `doc2md.py`: a 6-step pipeline driven by `convert_document()` — route & extract, images, classify, OCR, vision, assemble — with `# ── Name ──` banner comments to navigate. **The remote is PUBLIC**: only this repo's own work gets committed.
+Converts documents to LLM-ready Markdown. One file, `doc2md.py`: a 6-step pipeline driven by `convert_document()` — route & extract, images, classify, OCR, vision, assemble — with `# ── Name ──` banner comments to navigate. **The remote is PUBLIC**: only this repo's own work gets committed, never TDC data or a key.
 
 ## Commands
 
