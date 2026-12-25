@@ -220,6 +220,9 @@ Two guards keep the cost down:
   would otherwise become 200 API calls.
 - Fewer than `OCR_MIN_FRAGMENTS` lines means there is no structure to recover; a
   screenshot holding one clean line of text stays with OCR.
+- **Slide decks are out of scope** (Nixon hands decks to Claude in chat). Don't
+  tighten `find_diagram_pages()` thresholds to defend against slide-deck false
+  positives.
 
 Result on the corpus — **14 of 14 correct**, where 9 of 14 were wrong before:
 
