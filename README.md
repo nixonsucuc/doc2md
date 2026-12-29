@@ -16,7 +16,7 @@ Reads PDF, DOCX, PPTX, EPUB, HTML, CSV, TXT, Markdown, JSON, XML, `.ipynb`, `.em
 
 ## Install
 
-The Mac app needs macOS 26 on Apple silicon, Python 3.11 or newer and Apple's Command Line Tools:
+The Mac app needs macOS 26 or newer, Python 3.11 or newer and Apple's Command Line Tools:
 
 ```bash
 git clone https://github.com/nixonsucuc/doc2md && cd doc2md
@@ -75,7 +75,7 @@ Descriptions are kept in `~/.config/doc2md/descriptions`. Delete the folder to c
 
 ## Built on
 
-[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PyMuPDF](https://pymupdf.readthedocs.io/), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed; **PyMuPDF is AGPL-3.0 or commercial**, which matters if you distribute it. `mac/build.sh --standalone` packages an app that needs no Python; as a whole that app is under AGPL-3.0.
+[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PyMuPDF](https://pymupdf.readthedocs.io/), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed; **PyMuPDF is AGPL-3.0 or commercial**, which matters if you distribute it. `mac/build.sh --standalone` packages an app for Apple silicon that needs no Python; as a whole that app is under AGPL-3.0.
 
 ## Contributing
 
