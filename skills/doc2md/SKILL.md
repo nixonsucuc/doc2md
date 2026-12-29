@@ -1,0 +1,27 @@
+---
+name: doc2md
+description: Convert PDFs, scans, photos, Word, PowerPoint, Excel, email, EPUB, web pages, ZIP archives and folders to Markdown on this computer with the doc2md command. Use when the user gives you a document to read, quote, summarise or search, or asks for Markdown from a file.
+---
+
+# doc2md
+
+Check that it is installed with `doc2md --help`. If it is not, ask the user before installing it: `pipx install git+https://github.com/nixonsucuc/doc2md` (Python 3.11 or newer). Reading scans outside the Mac app needs Tesseract, or `mac/build.sh` from the repository on macOS 26.
+
+## Convert
+
+```bash
+doc2md report.pdf --no-vision --json
+```
+
+- Always pass `--no-vision`, unless the user asks for diagrams to be described. Without it, and with an API key set, diagrams are sent to an outside service.
+- `--json` prints one summary per file. `markdown` is the path of the result and `warnings` lists what could not be read.
+- `-o notes.md` chooses the file or folder. The default is `~/Downloads/doc2md`.
+- `--as-scan` rereads a PDF from its page images. Use it when the text comes out scrambled.
+- The first scan on a Mac can take a few minutes while macOS prepares its text reader.
+
+## Use the result
+
+- Read the Markdown file, not the original.
+- Cite pages from the marks in the text: `<!-- page 2, printed 14 -->` is the second page of the file, with 14 printed on it.
+- Tell the user about every entry in `warnings` that touches your answer.
+- Check any figure that matters against the original page. Crowded tables, old scans, formulas, forms, Arabic and Hebrew are known weak spots.
