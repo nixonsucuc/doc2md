@@ -1,0 +1,199 @@
+import json
+import tempfile
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from . import classify, ocr, vision
+from .assemble import assemble
+from .furniture import strip_furniture
+from .images import ImageFolder
+from .model import Document, Figure, Kind
+from .settings import Settings
+from .sources import SUPPORTED, read_document
+
+
+class ConversionError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Destination:
+    markdown: Path
+    images: Path
+    report: Path
+
+    @classmethod
+    def inside(cls, folder: Path, source: Path) -> "Destination":
+        return cls(folder / f"{source.stem}.md", folder / "images", folder / "report.json")
+
+    @classmethod
+    def beside(cls, markdown: Path) -> "Destination":
+        siblings = markdown.with_suffix("")
+        return cls(
+            markdown,
+            siblings.with_name(f"{siblings.name}_images"),
+            siblings.with_name(f"{siblings.name}_report.json"),
+        )
+
+
+@dataclass
+class Result:
+    source: str
+    markdown: str
+    pages: int
+    pages_read_by_ocr: int
+    images: int
+    diagrams_described: int
+    diagrams_reused: int
+    diagrams_undescribed: int
+    undescribed_reason: str | None
+    undescribed_tokens: int
+    tokens: int
+    daily_budget: int
+    seconds: float
+    warnings: list[str] = field(default_factory=list)
+
+    def to_json(self, **options) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, **options)
+
+
+def destination_for(source: Path, output: Path | None, settings: Settings) -> Destination:
+    if output is None:
+        return Destination.inside(claim_folder(settings.output_root, source), source)
+    if output.suffix.lower() == ".md":
+        return Destination.beside(output)
+    return Destination.inside(output, source)
+
+
+def claim_folder(root: Path, source: Path) -> Path:
+    name = f"{source.stem}-{source.suffix.lstrip('.').lower()}"
+    attempt = 1
+    folder = root / source.stem
+    while owner(folder) not in (None, str(source)):
+        folder = root / (name if attempt == 1 else f"{name}-{attempt}")
+        attempt += 1
+    return folder
+
+
+def owner(folder: Path) -> str | None:
+    try:
+        return json.loads((folder / "report.json").read_text("utf-8"))["source"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def convert(
+    source: Path,
+    settings: Settings | None = None,
+    *,
+    output: Path | None = None,
+    use_vision: bool = True,
+    approve_vision: bool = False,
+    keep_scans: bool = False,
+) -> Result:
+    started = time.monotonic()
+    settings = settings or Settings.load()
+    source = source.resolve()
+    if not source.is_file():
+        raise ConversionError(f"{source} is not a file")
+    if source.suffix.lower() not in SUPPORTED:
+        raise ConversionError(f"doc2md does not convert {source.suffix or 'files without an extension'}")
+
+    destination = destination_for(source, output, settings)
+    if destination.markdown.resolve() == source:
+        raise ConversionError("the output would overwrite the source")
+    images = ImageFolder(destination.images)
+
+    with tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
+        scans = images if keep_scans else ImageFolder(Path(scratch), linked=False)
+        try:
+            document = read_document(source, images, scans)
+        except Exception as error:
+            raise ConversionError(f"could not read {source.name}: {error}") from error
+        classify_figures(document)
+        read_figures(document, settings)
+        discard_decoration(document)
+        diagrams = find_diagrams(document)
+        outcome = vision.describe(diagrams, settings, enabled=use_vision, approved=approve_vision)
+        strip_furniture(document.pages)
+        markdown = assemble(document, settings.vision_model)
+
+    warnings = [*document.warnings]
+    if outcome.undescribed:
+        explanation = vision.EXPLANATIONS[outcome.reason]
+        warnings.append(f"{outcome.undescribed} diagram(s) not described: {explanation}")
+
+    result = Result(
+        source=str(source),
+        markdown=str(destination.markdown),
+        pages=len(document.pages),
+        pages_read_by_ocr=sum(figure.kind is Kind.SCAN for figure in document.figures),
+        images=sum(figure.kind is not Kind.SCAN for figure in document.figures),
+        diagrams_described=outcome.described,
+        diagrams_reused=outcome.reused,
+        diagrams_undescribed=outcome.undescribed,
+        undescribed_reason=outcome.reason.value if outcome.reason else None,
+        undescribed_tokens=outcome.undescribed * settings.vision_tokens_per_image,
+        tokens=outcome.tokens,
+        daily_budget=settings.vision_daily_budget,
+        seconds=round(time.monotonic() - started, 1),
+        warnings=warnings,
+    )
+    destination.markdown.parent.mkdir(parents=True, exist_ok=True)
+    destination.markdown.write_text(markdown, "utf-8")
+    destination.report.write_text(result.to_json(indent=2) + "\n", "utf-8")
+    return result
+
+
+def classify_figures(document: Document) -> None:
+    for page in document.pages:
+        for figure in page.all_figures:
+            if figure.kind is not None:
+                continue
+            pixels = classify.measure(figure.path)
+            figure.edge_density = pixels.edges
+            figure.kind = classify.classify(pixels)
+            if figure is page.facsimile and figure.kind is not Kind.PHOTO:
+                figure.kind = Kind.TEXT
+
+
+def read_figures(document: Document, settings: Settings) -> None:
+    readable = [
+        figure for page in document.pages for figure in page.all_figures
+        if figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
+        or (figure is page.facsimile and figure.kind is Kind.PHOTO)
+    ]
+    if not readable:
+        return
+    if not ocr.available(settings.ocr_engine):
+        document.warnings.append(f"no OCR engine is installed, so {len(readable)} image(s) were not read")
+        return
+
+    readings = ocr.read_images(
+        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages
+    )
+    for figure in readable:
+        figure.reading = readings.get(figure.path, [])
+        if figure.kind is Kind.FLAT_ART:
+            figure.kind = Kind.TEXT if figure.reading else Kind.DECORATION
+
+    blank = [
+        str(number) for number, page in enumerate(document.pages, 1)
+        if page.facsimile and page.facsimile.kind is Kind.SCAN and not page.facsimile.reading
+    ]
+    if blank:
+        document.warnings.append(f"OCR found no text on page(s) {', '.join(blank)}")
+
+
+def find_diagrams(document: Document) -> list[Figure]:
+    for figure in document.figures:
+        if classify.reads_as_diagram(figure):
+            figure.kind = Kind.DIAGRAM
+    return [figure for figure in document.figures if figure.kind is Kind.DIAGRAM]
+
+
+def discard_decoration(document: Document) -> None:
+    for figure in document.figures:
+        if figure.kind is Kind.DECORATION:
+            figure.path.unlink(missing_ok=True)

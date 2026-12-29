@@ -1,0 +1,146 @@
+import io
+import json
+import logging
+import os
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
+from pathlib import Path
+
+from PIL import Image
+
+from .model import Line, Reading, Table
+
+logger = logging.getLogger("doc2md")
+
+APPLE_VISION = Path.home() / ".local" / "bin" / "doc2md-ocr"
+APPLE_VISION_TIMEOUT = 300
+APPLE_VISION_BATCH = 16
+CYRILLIC_LANGUAGES = {"bul", "rus", "srp", "ukr"}
+LATIN_LOOKALIKES = str.maketrans("АВЕЗКМНОРСТХаеорсух", "ABE3KMHOPCTXaeopcyx")
+BROKEN_HYPHEN = {"\ufffe": "-"}
+TESSERACT_TIMEOUT = 120
+TESSERACT_MIN_SHORT_SIDE = 1000
+TESSERACT_MAX_UPSCALE = 3
+
+
+def read_images(paths: list[Path], engine: str, languages: str) -> dict[Path, Reading]:
+    readings: dict[Path, Reading] = {}
+    if engine != "tesseract" and os.access(APPLE_VISION, os.X_OK):
+        readings = read_with_apple_vision(paths, languages)
+    unread = [path for path in paths if not readings.get(path)]
+    if unread and engine != "vision" and shutil.which("tesseract"):
+        readings |= read_with_tesseract(unread, languages)
+    return readings
+
+
+def available(engine: str) -> bool:
+    has_apple_vision = engine != "tesseract" and os.access(APPLE_VISION, os.X_OK)
+    has_tesseract = engine != "vision" and shutil.which("tesseract") is not None
+    return has_apple_vision or has_tesseract
+
+
+def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Reading]:
+    readings = {}
+    repairs = str.maketrans(BROKEN_HYPHEN)
+    if not CYRILLIC_LANGUAGES & set(languages.split("+")):
+        repairs |= LATIN_LOOKALIKES
+    for start in range(0, len(paths), APPLE_VISION_BATCH):
+        batch = paths[start:start + APPLE_VISION_BATCH]
+        try:
+            process = subprocess.run(
+                [APPLE_VISION, languages, *batch],
+                capture_output=True, text=True, timeout=APPLE_VISION_TIMEOUT,
+            )
+            for output in process.stdout.splitlines():
+                page = json.loads(output.translate(repairs))
+                readings[batch[page["index"]]] = weave(page["lines"], page["tables"])
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            logger.warning(f"Apple Vision failed ({error}); rebuild it with mac/build.sh")
+            break
+        logger.info(f"  read {start + len(batch)} of {len(paths)}")
+    return readings
+
+
+def weave(lines: list[dict], tables: list[dict]) -> Reading:
+    reading: Reading = []
+    waiting = list(tables)
+    for line in lines:
+        table = next((table for table in tables if encloses(table["box"], line["box"])), None)
+        if table is None:
+            reading.append(Line(line["text"], *line["box"]))
+        elif table in waiting:
+            waiting.remove(table)
+            reading.append(Table(without_empty_columns(table["rows"])))
+    return reading
+
+
+def without_empty_columns(rows: list[list[str]]) -> tuple[tuple[str, ...], ...]:
+    return tuple(zip(*(column for column in zip(*rows) if any(column))))
+
+
+def encloses(outer: list[float], inner: list[float]) -> bool:
+    left, bottom, width, height = outer
+    x = inner[0] + inner[2] / 2
+    y = inner[1] + inner[3] / 2
+    return left <= x <= left + width and bottom <= y <= bottom + height
+
+
+def read_with_tesseract(paths: list[Path], languages: str) -> dict[Path, Reading]:
+    installed = subprocess.run(
+        ["tesseract", "--list-langs"], capture_output=True, text=True
+    ).stdout.split()
+    usable = "+".join(code for code in languages.split("+") if code in installed) or "eng"
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        return dict(zip(paths, pool.map(lambda path: tesseract(path, usable), paths)))
+
+
+def tesseract(path: Path, languages: str) -> Reading:
+    try:
+        process = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", languages, "tsv"],
+            input=enlarged_png(path), capture_output=True, timeout=TESSERACT_TIMEOUT,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"}, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning(f"Tesseract could not read {path.name}: {error}")
+        return []
+    return parse_tsv(process.stdout.decode("utf-8", "replace"))
+
+
+def enlarged_png(path: Path) -> bytes:
+    with Image.open(path) as opened:
+        image = opened.convert("RGB")
+    needed = -(-TESSERACT_MIN_SHORT_SIDE // min(image.size))
+    factor = min(TESSERACT_MAX_UPSCALE, needed)
+    if factor > 1:
+        image = image.resize((image.width * factor, image.height * factor), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG", compress_level=1)
+    return buffer.getvalue()
+
+
+def parse_tsv(tsv: str) -> Reading:
+    rows = [row.split("\t") for row in tsv.splitlines()[1:]]
+    page = next((row for row in rows if row[0] == "1"), None)
+    if page is None:
+        return []
+    page_width, page_height = int(page[8]), int(page[9])
+    words = [row for row in rows if row[0] == "5" and row[11].strip()]
+
+    reading: Reading = []
+    for _, group in groupby(words, key=lambda row: row[1:5]):
+        line = list(group)
+        left = min(int(row[6]) for row in line)
+        top = min(int(row[7]) for row in line)
+        right = max(int(row[6]) + int(row[8]) for row in line)
+        bottom = max(int(row[7]) + int(row[9]) for row in line)
+        reading.append(Line(
+            text=" ".join(row[11].strip() for row in line),
+            left=left / page_width,
+            bottom=1 - bottom / page_height,
+            width=(right - left) / page_width,
+            height=(bottom - top) / page_height,
+        ))
+    return reading
