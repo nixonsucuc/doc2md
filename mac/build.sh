@@ -86,9 +86,15 @@ sign() {
 }
 
 convert_sample() {
+  local attempt
   mkdir -p "$1"
-  env -i HOME="$1" TMPDIR="$1" PATH=/usr/bin:/bin sandbox-exec -p '(version 1)(allow default)(deny network*)' \
-    "$APP/Contents/Resources/doc2md" --no-vision "$HERE/../tests/sample.pdf" >/dev/null
+  for attempt in 1 2 3 4 5; do
+    env -i HOME="$1" TMPDIR="$1" PATH=/usr/bin:/bin sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+      "$APP/Contents/Resources/doc2md" --no-vision "$HERE/../tests/sample.pdf" >/dev/null
+    grep -q 'Could not read text' "$1/Downloads/doc2md/sample/sample.md" || return 0
+    echo "Apple Vision is not ready for a new helper yet (attempt $attempt of 5)."
+  done
+  fail "Apple Vision could not read the picture in the sample PDF."
 }
 
 check_standalone() {
