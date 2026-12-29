@@ -8,9 +8,9 @@ That is all there is to think about: no command to remember, no layout model to 
 
 - **Scans work too.** Scanned pages come back as real paragraphs, headings, lists and tables.
 - **You can cite it.** PDFs of two pages or more mark each page with `<!-- page 12, printed 48 -->`, including the printed number when there is one. Running headers are gone.
-- **Pictures stay in place,** with any text in them quoted below. Gemini can describe diagrams in words; each description is kept for next time.
+- **Pictures stay in place,** with any text in them quoted below. An AI service you choose can describe diagrams in words; each description is kept for next time.
 - **It tells you what it missed.** Unread pages, skipped diagrams and failed ZIP entries are named at the end of the file.
-- **Documents are read on your machine.** Only images that look like diagrams can go to Gemini, and only if you add a key.
+- **Documents are read on your machine.** Only images that look like diagrams can go to the AI service you choose, and only once you set it up.
 
 Reads PDF, DOCX, PPTX, EPUB, HTML, CSV, TXT, Markdown, JSON, XML, `.ipynb`, `.eml`, `.msg`, ZIP and images.
 
@@ -44,10 +44,11 @@ cat "$(doc2md report.pdf)"           # stdout prints only the Markdown file path
 
 | Option | What it does |
 |---|---|
-| `--no-vision` | Skip Gemini diagram descriptions. |
+| `--no-vision` | Skip diagram descriptions. |
 | `--vision-ok` | Describe over 20 diagrams without pausing. |
 | `--max-vision N` | Describe at most N diagrams per document. |
-| `-m`, `--model` | Pick another Gemini model. |
+| `--service` | Choose who describes diagrams: `google`, `openrouter` or an address. |
+| `-m`, `--model` | Pick another model. |
 | `--keep-page-scans` | Save and link scanned page images. |
 | `-v`, `--verbose` | Show progress. |
 
@@ -55,9 +56,17 @@ Exit status is 1 if any file fails; the rest still convert.
 
 ## Diagram descriptions
 
-Set `GEMINI_API_KEY` to describe diagrams with Gemini. The Mac app saves its key in `~/.config/doc2md/env`; the command line reads only your environment. Without a key, nothing uploads and diagrams stay linked. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call.
+Add a key from [Google](https://aistudio.google.com/apikey) or [OpenRouter](https://openrouter.ai/settings/keys) and doc2md describes diagrams in words. You can also give it the address of any service that accepts OpenAI-style requests, including a model running on your own Mac, so nothing leaves it.
 
-Default model: `gemini-flash-lite-latest`, a name Google moves to each new release. With a key set, the Mac app lists whatever models Google offers. On dense diagrams the default got about 1 arrow in 100 wrong; `gemini-helium` made no mistakes in the same test but was slower and sometimes did not answer. Requests ask Google not to store what is sent (`store=False`), though its free tier may still use submitted data to improve its products.
+| Service | On the command line | Key |
+|---|---|---|
+| Google (default) | nothing to add | `GEMINI_API_KEY` |
+| OpenRouter | `--service openrouter` | `OPENROUTER_API_KEY` |
+| Ollama, LM Studio or another | `--service http://localhost:11434/v1 -m <model>` | `DOC2MD_API_KEY`, if it needs one |
+
+The Mac app keeps keys in `~/.config/doc2md/env`; the command line reads only your environment. Without a key, nothing uploads and diagrams stay linked. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call. Google's free tier may use what you send to improve its products. OpenRouter is asked to use only providers that do not keep it.
+
+The recommended models are names that move to each new release: `gemini-flash-lite-latest` on Google, `~google/gemini-helium-latest` on OpenRouter. On dense diagrams the Google default got about 1 arrow in 100 wrong. Other models work, but have not been measured.
 
 Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more; the estimate learns from real use. Limits live in Settings or `~/.config/doc2md/config.json`:
 
@@ -75,7 +84,7 @@ Descriptions are kept in `~/.config/doc2md/descriptions`. Delete the folder to c
 
 ## Built on
 
-[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PDFium](https://pdfium.googlesource.com/pdfium/) through [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed. `mac/build.sh --standalone` packages an app for Apple silicon that needs no Python.
+[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PDFium](https://pdfium.googlesource.com/pdfium/) through [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract) and [Pillow](https://pillow.readthedocs.io/). MIT licensed. `mac/build.sh --standalone` packages an app for Apple silicon that needs no Python.
 
 ## Contributing
 

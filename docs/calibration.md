@@ -116,7 +116,7 @@ Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round (2
 
 With the earlier prompt and its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
 
-The default is a name Google moves to each new release, so it does not go out of date. Each description records the model that actually wrote it. `gemini-helium` is the more accurate choice when a wait is fine.
+The default is a name Google moves to each new release, so it does not go out of date. Requests go through Google's OpenAI-style address, checked on 29 December 2026 with a drawn chart: 17 of 17 arrows, none wrong, 4,912 tokens. Its answer repeats the moving name rather than the release behind it; OpenRouter's documentation says it returns the model used, which has not been checked here. `gemini-helium` is the more accurate choice when a wait is fine.
 
 Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more. The estimate shown before sending starts at 4,500 and then follows what your diagrams cost.
 

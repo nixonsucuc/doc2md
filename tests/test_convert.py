@@ -152,7 +152,7 @@ class DrawnDiagram(Isolated):
 
     def test_the_description_replaces_the_scrambled_text_and_keeps_links(self):
         _, markdown = self.convert(self.source)
-        self.assertIn("<!-- diagram described by gemini-test -->\n\n## Flow", markdown)
+        self.assertIn("<!-- diagram described by model-test -->\n\n## Flow", markdown)
         self.assertIn("https://example.com/mission", markdown)
         self.assertNotIn("Theatre", markdown)
 
@@ -302,7 +302,7 @@ class OtherFormats(Isolated):
         self.ocr_returns(LABELS)
         _, markdown = self.convert(self.save("street.png", fixtures.gradient_photo()))
         self.assertIn("Middle", markdown)
-        self.gemini.assert_not_called()
+        self.service.assert_not_called()
 
     def test_a_zip_reads_every_file_inside_and_names_what_it_could_not(self):
         fixtures.report_pdf(self.tmp / "report.pdf")

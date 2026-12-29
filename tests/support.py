@@ -8,7 +8,7 @@ from unittest import mock
 
 from doc2md import Settings, convert
 from doc2md.model import Line, Table
-from doc2md.vision import Answer
+from doc2md.services import Answer
 
 
 def line(text, left=0.10, bottom=0.50, width=0.40, height=0.013):
@@ -28,9 +28,9 @@ class Isolated(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="doc2md-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
-        environment = {"DOC2MD_HOME": str(self.tmp / "state"), "GEMINI_API_KEY": "test-key"}
+        environment = {"DOC2MD_HOME": str(self.tmp / "state"), "GEMINI_API_KEY": "test-key", "OPENROUTER_API_KEY": "", "DOC2MD_API_KEY": ""}
         self.enter(mock.patch.dict(os.environ, environment))
-        self.gemini = self.enter(mock.patch("doc2md.vision.ask_gemini", return_value=Answer("## Flow", 2000, "gemini-test")))
+        self.service = self.enter(mock.patch("doc2md.vision.ask", return_value=Answer("## Flow", 2000, "model-test")))
         self.settings = Settings(output_dir=str(self.tmp / "out"), state=self.tmp / "state")
 
     def enter(self, patcher):

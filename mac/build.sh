@@ -57,6 +57,7 @@ build_app() {
   set_plist "$app" CFBundleVersion -string "$VERSION"
   set_plist "$app" LSMinimumSystemVersion -string 26.0
   set_plist "$app" NSHighResolutionCapable -bool true
+  set_plist "$app" NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}'
   set_plist "$app" CFBundleDocumentTypes -json \
     '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item","public.folder"]}]'
   set_plist "$app" NSServices -json '[

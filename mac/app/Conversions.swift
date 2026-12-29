@@ -27,7 +27,7 @@ struct Outcome: Decodable {
         if pagesReadByOcr > 0 { facts.append("\(pagesReadByOcr) scanned") }
         let described = diagramsDescribed + diagramsReused
         if described > 0 { facts.append("\(counted(described, "diagram")) described") }
-        if tokens > 0 { facts.append("\(tokens.formatted()) Gemini tokens used") }
+        if tokens > 0 { facts.append("\(tokens.formatted()) tokens used") }
         return facts.joined(separator: " · ")
     }
 }
@@ -139,7 +139,7 @@ final class Conversions {
                 let job = queue.removeFirst()
                 job.state = .converting
                 do {
-                    job.state = .finished(try await Engine.convert(job.source, approved: job.approved, readsAsScan: job.readsAsScan, apiKey: preferences.apiKey))
+                    job.state = .finished(try await Engine.convert(job.source, approved: job.approved, readsAsScan: job.readsAsScan, key: (preferences.service.keyVariable, preferences.apiKey)))
                     if job.copiesWhenDone { Task { await job.copyMarkdown() } }
                 } catch let failure as Failure {
                     job.state = .failed(failure.error)
@@ -178,7 +178,7 @@ extension Job {
 
 enum Engine {
     @concurrent
-    static func convert(_ file: URL, approved: Bool, readsAsScan: Bool, apiKey: String) async throws -> Outcome {
+    static func convert(_ file: URL, approved: Bool, readsAsScan: Bool, key: (variable: String, value: String)) async throws -> Outcome {
         let missingPart = Failure(error: "Part of doc2md is missing. Install it again.")
         guard let launcher = Bundle.main.url(forResource: "doc2md", withExtension: nil) else { throw missingPart }
         let process = Process()
@@ -187,7 +187,7 @@ enum Engine {
 
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        environment["GEMINI_API_KEY"] = apiKey
+        environment[key.variable] = key.value
         process.environment = environment
 
         let output = Pipe()

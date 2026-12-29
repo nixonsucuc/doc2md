@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .model import counted
 from .pipeline import ConversionError, Result, convert
-from .settings import Settings
+from .settings import DEFAULTS, Settings
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -20,9 +20,11 @@ def main(arguments: list[str] | None = None) -> int:
     if len(options.files) > 1 and options.output and options.output.suffix.lower() == ".md":
         parser.error("--output must be a folder when converting more than one file; remove the .md extension or pass one file at a time.")
 
+    service = options.service or settings.vision_service
     settings = replace(
         settings,
-        vision_model=options.model,
+        vision_service=service,
+        vision_model=options.model or (settings.vision_model if service == settings.vision_service else ""),
         vision_hard_cap=min(options.max_vision, settings.vision_hard_cap),
     )
     output = options.output
@@ -71,12 +73,15 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser.add_argument("files", nargs="+", type=Path, metavar="FILE")
     parser.add_argument("-o", "--output", type=Path, metavar="PATH",
                         help=f"folder or .md file path to save to (default: {settings.output_dir}/<name>/)")
-    parser.add_argument("--no-vision", action="store_true", help="skip Gemini diagram descriptions so nothing leaves this machine")
+    parser.add_argument("--no-vision", action="store_true", help="skip diagram descriptions so nothing leaves this machine")
     parser.add_argument("--vision-ok", action="store_true",
                         help=f"allow describing more than {settings.vision_warn_threshold} diagrams without pausing")
     parser.add_argument("--max-vision", type=count, default=settings.vision_hard_cap, metavar="N",
                         help=f"describe at most N diagrams in this document (document limit: {settings.vision_hard_cap})")
-    parser.add_argument("-m", "--model", default=settings.vision_model, help="Gemini model for diagram descriptions (default: %(default)s)")
+    parser.add_argument("--service", metavar="NAME",
+                        help=f"who describes diagrams: {', '.join(DEFAULTS['services'])}, or the address of any service that accepts "
+                             f"OpenAI-style requests, such as http://localhost:11434/v1 (default: {settings.vision_service})")
+    parser.add_argument("-m", "--model", help="model for diagram descriptions (default: the one recommended for the service)")
     parser.add_argument("--as-scan", action="store_true", help="read every PDF page as an image, for files whose text comes out scrambled")
     parser.add_argument("--keep-page-scans", action="store_true", help="save and link the image of each scanned page")
     parser.add_argument("--json", action="store_true", help="print one JSON summary per file for scripts")
@@ -93,7 +98,7 @@ def summary(result: Result) -> str:
     if result.pages_read_by_ocr:
         facts.append(f"{result.pages_read_by_ocr} scanned")
     if result.diagrams_described:
-        facts.append(f"{counted(result.diagrams_described, 'diagram')} described with Gemini ({result.tokens:,} tokens used)")
+        facts.append(f"{counted(result.diagrams_described, 'diagram')} described ({result.tokens:,} tokens used)")
     if result.diagrams_reused:
         facts.append(f"{counted(result.diagrams_reused, 'description')} reused")
     lines = [f"{Path(result.source).name}: {', '.join(facts)} in {result.seconds}s"]

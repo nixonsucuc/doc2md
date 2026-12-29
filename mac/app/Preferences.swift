@@ -9,6 +9,7 @@ struct Preferences: Codable, Equatable {
     var visionEnabled: Bool
     var visionHardCap: Int
     var visionModel: String
+    var visionService: String
     var visionWarnThreshold: Int
 
     static let engines = Set(["auto", "vision", "tesseract"])
@@ -21,7 +22,7 @@ struct Preferences: Codable, Equatable {
             && Self.warnThresholds.contains(visionWarnThreshold)
             && Self.hardCaps.contains(visionHardCap)
             && Self.dailyBudgets.contains(visionDailyBudget)
-            && ![ocrLanguages, outputDir, visionModel].contains { $0.allSatisfy(\.isWhitespace) }
+            && ![ocrLanguages, outputDir].contains { $0.allSatisfy(\.isWhitespace) }
     }
 }
 
@@ -31,18 +32,26 @@ final class PreferenceStore {
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/doc2md")
 
     var preferences: Preferences { didSet { if preferences != oldValue { savePreferences() } } }
-    var apiKey: String { didSet { if apiKey != oldValue { saveKey() } } }
+    var service: Service { Service.find(preferences.visionService) }
+    var apiKey: String {
+        get { keys[service.keyVariable] ?? "" }
+        set {
+            guard newValue != apiKey else { return }
+            keys[service.keyVariable] = newValue
+            saveKey(newValue, as: service.keyVariable)
+        }
+    }
+    private var keys: [String: String]
     private(set) var tokensToday = 0
     private(set) var problem: String?
 
     private static let configFile = folder.appending(path: "config.json")
     private static let keyFile = folder.appending(path: "env")
     private static let usageFile = folder.appending(path: "usage.json")
-    private static let keyPrefix = "GEMINI_API_KEY="
 
     init() {
         preferences = Self.loadPreferences()
-        apiKey = Self.loadKey()
+        keys = Self.loadKeys()
         refreshUsage()
     }
 
@@ -64,9 +73,7 @@ final class PreferenceStore {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    private static let defaults = object(at: Bundle.main.url(forResource: "defaults", withExtension: "json")!)
-
-    static let recommendedModel = defaults["vision_model"] as! String
+    static let defaults = object(at: Bundle.main.url(forResource: "defaults", withExtension: "json")!)
 
     private static func decode(_ values: [String: Any]) -> Preferences? {
         guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
@@ -95,18 +102,20 @@ final class PreferenceStore {
         }
     }
 
-    private static func loadKey() -> String {
+    private static func loadKeys() -> [String: String] {
         let lines = (try? String(contentsOf: keyFile, encoding: .utf8))?.split(separator: "\n") ?? []
-        let assignment = lines.last { $0.hasPrefix(keyPrefix) }
-        return assignment?.dropFirst(keyPrefix.count).trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")) ?? ""
+        return lines.reduce(into: [:]) { keys, line in
+            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
+            if parts.count == 2 { keys[parts[0]] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")) }
+        }
     }
 
-    private func saveKey() {
+    private func saveKey(_ value: String, as variable: String) {
         write {
             let existing = (try? String(contentsOf: Self.keyFile, encoding: .utf8)) ?? ""
-            var lines = existing.split(separator: "\n").map(String.init).filter { !$0.hasPrefix(Self.keyPrefix) }
-            let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty { lines.append(Self.keyPrefix + key) }
+            var lines = existing.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("\(variable)=") }
+            let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { lines.append("\(variable)=\(key)") }
             let content = Data((lines.joined(separator: "\n") + "\n").utf8)
             let staged = Self.keyFile.appendingPathExtension("new")
             try? FileManager.default.removeItem(at: staged)
