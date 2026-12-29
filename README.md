@@ -35,7 +35,7 @@ Here is how the output looks, with a page mark, a table, a PDF highlight and a n
 <!-- doc2md: 1 diagram not described: no Google API key is set; add one in Settings or set GEMINI_API_KEY -->
 ```
 
-**Private by design.** Documents are read on your Mac. Photos and scanned pages are never sent anywhere. Pictures stay in place with any text inside them quoted below. Only diagrams can go to an AI service, and only once you set one up. That service can be Google, OpenRouter or a model on your own Mac.
+**Private by design.** Documents are read on your Mac, scans included. Nothing is sent anywhere unless you choose an AI service to describe diagrams. Then only images that look like diagrams go to it, and it can be Google, OpenRouter or a model on your own Mac. Pictures stay in place, with any text inside them quoted below.
 
 **Reads what people actually have.** PDF (including highlights and notes), scans, photos including HEIC, Word old and new (`.docx`, `.doc`, `.rtf`, `.odt`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xlsm`), CSV and TSV, email with its attachments (`.eml`, `.msg`), EPUB, web pages (`.html`, `.htm`, `.webarchive`), plain text, Markdown, JSON, XML, `.ipynb`, ZIP archives and whole folders.
 
