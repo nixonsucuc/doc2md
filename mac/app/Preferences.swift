@@ -5,6 +5,7 @@ struct Preferences: Codable, Equatable {
     var ocrEngine: String
     var ocrLanguages: String
     var outputDir: String
+    var sendPastedPictures: Bool
     var visionDailyBudget: Int
     var visionEnabled: Bool
     var visionHardCap: Int

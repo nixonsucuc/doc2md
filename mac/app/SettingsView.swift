@@ -72,6 +72,8 @@ struct DiagramSettings: View {
         Form {
             Section {
                 Toggle("Describe diagrams", isOn: $store.preferences.visionEnabled)
+                Toggle("Include pictures pasted into PDFs", isOn: $store.preferences.sendPastedPictures)
+                    .disabled(!store.preferences.visionEnabled)
                 Picker("Service", selection: choice) {
                     ForEach(Service.known, id: \.choice) { Text($0.name).tag($0.choice) }
                     Divider()

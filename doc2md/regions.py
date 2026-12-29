@@ -47,6 +47,7 @@ class Region:
     text: str
     lines: tuple[Line, ...] = ()
     image: int = 0
+    is_crowded: bool = False
 
 
 def set_upright(sheet: pymupdf.Page) -> None:
@@ -88,7 +89,11 @@ def read_page(sheet: pymupdf.Page, layout: PageLayout, heading_levels: dict[int,
             continue
         found = on_one_line(owned[index])
         role = role_of(box, area, sheet.rect, max((base(line).size for line in found), default=0.0) >= body_size * HEADING_HEIGHT)
-        regions.append(Region(role, area, write(box, found, levels.get(index, 1)), tuple(on_page(line, sheet.rect) for line in owned[index])))
+        table = fill_table(box.table["cells"], found) if found and box.boxclass == "table" and box.table["cells"] else None
+        regions.append(Region(
+            role, area, render_table(table) if table else write(box, found, levels.get(index, 1)),
+            tuple(on_page(line, sheet.rect) for line in owned[index]), is_crowded=bool(table and table.is_crowded),
+        ))
         regions += [Region(Role.BODY, line.area, line.text) for line in strays.pop(index, [])]
     opening = [Region(Role.BODY, line.area, line.text) for lines in strays.values() for line in lines]
     return [*opening, *regions, *(Region(Role.BODY, line.area, line.text) for line in sideways)]
@@ -144,8 +149,6 @@ def write(box: LayoutBox, lines: list[TypedLine], level: int) -> str:
     if not lines:
         return ""
     match box.boxclass:
-        case "table" if box.table["cells"]:
-            return render_table(fill_table(box.table["cells"], lines))
         case "title" | "section-header":
             return typeset.heading(lines, level)
         case "list-item":

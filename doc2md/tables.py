@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from itertools import groupby
 
@@ -9,6 +10,7 @@ from .words import TypedLine, Word, joined
 BOUNDARY_TOLERANCE = 1.0
 PHRASE_GAP = 0.6
 TIGHT_GAP = 0.24
+FIGURE = re.compile(r"[^\w\s]*\d[\d.,]*[^\w\s]*")
 
 
 @dataclass(frozen=True)
@@ -44,12 +46,15 @@ def nearest(bands: list[tuple[float, float]], start: float, end: float) -> int:
 
 def fill_table(cells: list[list[tuple[float, float, float, float]]], lines: list[TypedLine]) -> Table:
     grid = Grid.of(cells)
-    contents = [["" for _ in grid.columns] for _ in grid.rows]
+    contents: list[list[list[str]]] = [[[] for _ in grid.columns] for _ in grid.rows]
     for line in lines:
-        placed = [(cell, word) for phrase in phrases(line.words) for cell, word in assigned(phrase, grid)]
-        for (row, column), group in groupby(placed, key=lambda item: item[0]):
-            contents[row][column] = f"{contents[row][column]} {joined([word for _, word in group])}".strip()
-    return Table(tuple(tuple(row) for row in contents if any(row)))
+        for phrase in phrases(line.words):
+            for (row, column), group in groupby(assigned(phrase, grid), key=lambda item: item[0]):
+                contents[row][column].append(joined([word for _, word in group]))
+    return Table(
+        tuple(tuple(" ".join(parts) for parts in row) for row in contents if any(row)),
+        is_crowded=any(sum(bool(FIGURE.fullmatch(part)) for part in parts) > 1 for row in contents for parts in row),
+    )
 
 
 def assigned(phrase: list[Word], grid: Grid) -> list[tuple[tuple[int, int], Word]]:

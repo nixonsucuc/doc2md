@@ -13,6 +13,7 @@ ACCEPTS = {
     "ocr_engine": lambda v: v in {"auto", "vision", "tesseract"},
     "ocr_languages": lambda v: bool(v.strip("+ ")),
     "output_dir": lambda v: bool(v.strip()),
+    "send_pasted_pictures": lambda v: True,
     "vision_daily_budget": lambda v: v > 0,
     "vision_enabled": lambda v: True,
     "vision_hard_cap": lambda v: 1 <= v <= 500,
@@ -31,6 +32,7 @@ class Settings:
     ocr_engine: str = DEFAULTS["ocr_engine"]
     ocr_languages: str = DEFAULTS["ocr_languages"]
     output_dir: str = DEFAULTS["output_dir"]
+    send_pasted_pictures: bool = DEFAULTS["send_pasted_pictures"]
     vision_daily_budget: int = DEFAULTS["vision_daily_budget"]
     vision_enabled: bool = DEFAULTS["vision_enabled"]
     vision_hard_cap: int = DEFAULTS["vision_hard_cap"]

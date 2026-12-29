@@ -50,6 +50,11 @@ class Tables(unittest.TestCase):
 
 
 class Typesetting(unittest.TestCase):
+    def test_two_figures_in_one_cell_are_noticed(self):
+        self.assertTrue(fill_table(cells(0, 100), [typed("-3,151", 10), typed("-17,300", 10)]).is_crowded)
+        self.assertFalse(fill_table(cells(0, 100), [typed("6,791 7,067", 10)]).is_crowded)
+        self.assertFalse(fill_table(cells(0, 100, 200), [typed("Late", 10), typed("5", 60), typed("7", 130)]).is_crowded)
+
     def test_styles_wrap_words_and_leave_symbols_alone(self):
         line = TypedLine((*typed("Residual Dropout", style=BOLD).words, *typed("We apply", 200).words, word("·", 300, style=BOLD)))
         self.assertEqual(paragraph([line]), "**Residual Dropout** We apply ·")

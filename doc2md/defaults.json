@@ -2,6 +2,7 @@
   "ocr_engine": "auto",
   "ocr_languages": "eng+spa",
   "output_dir": "~/Downloads/doc2md",
+  "send_pasted_pictures": false,
   "services": {
     "google": {
       "name": "Google",

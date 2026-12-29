@@ -1,8 +1,8 @@
 # doc2md
 
-**Turn documents and scans into Markdown you can trust in ChatGPT, Claude or your notes.**
+**Turn documents and scans into clean Markdown for ChatGPT, Claude or your notes.**
 
-doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python, no Terminal and no AI models to download. Whatever it cannot read is named inside the file.
+doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python, no Terminal and no AI models to download. When it knows it could not read something, it says so inside the file.
 
 <img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a spreadsheet and an email, each converted and ready to copy">
 
@@ -10,11 +10,11 @@ doc2md is a free Mac app and command-line tool that keeps structure, tables and 
 
 **Scanned tables come back as tables.** In a test on a 3-page scan, all 108 table cells landed in the right place. MarkItDown returned an empty file without a warning. macOS's basic text reader found the words, but lost which figure belonged to which row.
 
-**Structure survives.** On a 15-page research paper, doc2md kept 23 of 23 headings, 7 pictures and 18 links. MarkItDown kept no headings, pictures or links on the same paper. Highlights and notes from PDFs stay too.
+**Structure survives.** On a 15-page research paper, doc2md kept 25 of 26 headings and all 17 web links, along with its figures. MarkItDown kept no headings, pictures or links on the same paper. Highlights and notes from PDFs stay too.
 
 **You can cite every page.** PDFs of two pages or more mark where each page starts, including the page number printed on the paper when there is one. Presentations mark each slide. Repeated running headers and footers are removed.
 
-**Nothing goes missing in silence.** Unread pages, skipped diagrams, invisible text, Excel charts, uncalculated formulas, and unreadable files inside folders, emails or ZIP archives are named at the end of the file. A second reader checks the numbers on every PDF page, and pages where the two disagree are named too.
+**Gaps are named.** Unread pages, skipped diagrams, invisible text, Excel charts, uncalculated formulas, and unreadable files inside folders, emails or ZIP archives are named at the end of the file. A second reader checks the numbers on every PDF page, and pages where the two disagree are named too.
 
 Here is how the output looks, with a page mark, a table, a PDF highlight and a named gap:
 
@@ -35,9 +35,21 @@ Here is how the output looks, with a page mark, a table, a PDF highlight and a n
 <!-- doc2md: 1 diagram not described: no Google API key is set; add one in Settings or set GEMINI_API_KEY -->
 ```
 
-**Private by design.** Documents are read on your Mac, scans included. Nothing is sent anywhere unless you choose an AI service to describe diagrams. Then only images that look like diagrams go to it, and it can be Google, OpenRouter or a model on your own Mac. Pictures stay in place, with any text inside them quoted below.
+**Private by design.** Documents are read on your Mac, scans included. Nothing is sent anywhere unless you choose an AI service to describe diagrams. Then only images that look like diagrams go to it, and it can be Google, OpenRouter or a model on your own Mac. Pictures pasted into a PDF stay on your Mac unless you allow them in Settings, because one could be a receipt or a form. Pictures stay in place, with any text inside them quoted below.
 
 **Reads what people actually have.** PDF (including highlights and notes), scans, photos including HEIC, Word old and new (`.docx`, `.doc`, `.rtf`, `.odt`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xlsm`), CSV and TSV, email with its attachments (`.eml`, `.msg`), EPUB, web pages (`.html`, `.htm`, `.webarchive`), plain text, Markdown, JSON, XML, `.ipynb`, ZIP archives and whole folders.
+
+## What to expect
+
+doc2md is for everyday reading: articles, reports, invoices, notes and mail you want an AI or your notes app to understand. For a document where every figure matters, check the numbers against the original, or give the original file to a full AI model.
+
+These are the known weak spots:
+
+- **Crowded tables.** In dense statistical tables, neighbouring rows or columns can merge. doc2md warns when a cell holds several numbers, but it cannot catch every case.
+- **Old or dense scans.** Small print and poor scans can come out garbled.
+- **Formulas** are kept as pictures or plain text.
+- **Arabic and Hebrew** sentences can come out in the wrong order.
+- **Forms and multi-column CVs** can mix their columns.
 
 ## Install
 
@@ -107,7 +119,7 @@ Add a key from [Google](https://aistudio.google.com/apikey) or [OpenRouter](http
 | OpenRouter | `--service openrouter` | `OPENROUTER_API_KEY` |
 | Ollama, LM Studio or another | `--service http://localhost:11434/v1 -m <model>` | `DOC2MD_API_KEY`, if it needs one |
 
-The Mac app keeps keys in `~/.config/doc2md/env`. The command line reads only your environment. Without a key, nothing uploads and diagrams stay linked as images. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call. Google's free tier may use what you send to improve its products. OpenRouter is asked to use only providers that do not keep it.
+The Mac app keeps keys in `~/.config/doc2md/env`. The command line reads only your environment. Without a key, nothing uploads and diagrams stay linked as images. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call. To describe pictures pasted into PDFs too, turn that on in Settings or set `send_pasted_pictures` to `true` in `~/.config/doc2md/config.json`. Google's free tier may use what you send to improve its products. OpenRouter is asked to use only providers that do not keep it.
 
 The recommended models are names that move to each new release: `gemini-flash-lite-latest` on Google, `~google/gemini-helium-latest` on OpenRouter. On dense diagrams the Google default got about 1 arrow in 100 wrong. Other models work, but have not been measured.
 

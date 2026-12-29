@@ -40,6 +40,7 @@ class Line:
 @dataclass(frozen=True)
 class Table:
     rows: tuple[tuple[str, ...], ...]
+    is_crowded: bool = False
 
 
 Reading = list[Line | Table]
@@ -54,6 +55,7 @@ class Figure:
     edge_density: float = 0.0
     reading: Reading = field(default_factory=list)
     is_read: bool = False
+    is_pasted: bool = False
     description: str = ""
 
     @property

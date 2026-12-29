@@ -46,6 +46,7 @@ class Findings:
     hidden: list[int] = field(default_factory=list)
     doubtful: list[int] = field(default_factory=list)
     unchecked: list[int] = field(default_factory=list)
+    crowded: list[int] = field(default_factory=list)
     backgrounds: list[int] = field(default_factory=list)
 
     def warnings(self) -> Iterator[str]:
@@ -59,6 +60,11 @@ class Findings:
             yield (
                 f"Two readings of {numbered('page', self.doubtful)} disagree. "
                 "Check figures from there against the original"
+            )
+        if self.crowded:
+            yield (
+                f"A table on {numbered('page', self.crowded)} has several numbers in one cell, "
+                "so rows or columns may have merged. Check it against the original"
             )
         if self.unchecked:
             yield f"Figures on {numbered('page', self.unchecked)} were read only once, because the second reading failed"
@@ -104,7 +110,10 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool 
                     findings.backgrounds.append(number)
                 if is_drawn_as_diagram(sheet, layout):
                     page.facsimile = render(sheet, sheet.rect, images, Kind.DIAGRAM)
+                    page.facsimile.is_pasted = bool(sheet.get_image_info())
                 compose(page, sheet, layout, images, seen)
+                if any(region.is_crowded for region in layout):
+                    findings.crowded.append(number)
                 verdict = second_reader.disputed(index, layout, f"{unseen[index]}\n{entered[index]}")
                 if verdict is None:
                     findings.unchecked.append(number)
@@ -168,6 +177,7 @@ def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[
     seen.add(fingerprint)
     figure = folder.add(data, f"page{sheet.number + 1}")
     figure.reading = list(region.lines)
+    figure.is_pasted = bool(placed)
     covered = sum(abs(pymupdf.Rect(image["bbox"]) & region.area) for image in placed)
     figure.is_read = bool(region.lines) and covered < DRAWN_MAX_IMAGE_COVER * abs(region.area)
     return figure

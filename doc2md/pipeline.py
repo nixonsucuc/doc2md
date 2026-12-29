@@ -123,6 +123,14 @@ def convert(
         read_figures(document, settings, on_preparing)
         discard_decoration(document, images)
         diagrams = find_diagrams(document)
+        if not settings.send_pasted_pictures:
+            kept = [figure for figure in diagrams if figure.is_pasted]
+            diagrams = [figure for figure in diagrams if not figure.is_pasted]
+            if kept:
+                document.warnings.append(
+                    f"{counted(len(kept), 'pasted picture')} not described: pictures pasted into a PDF "
+                    "stay on this computer unless send_pasted_pictures is on"
+                )
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
         for _, pages in document.files:
             strip_furniture(pages)

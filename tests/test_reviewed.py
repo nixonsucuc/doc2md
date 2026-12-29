@@ -6,7 +6,7 @@ import pymupdf
 from doc2md import regions
 from doc2md.furniture import strip_furniture
 from tests import fixtures
-from tests.support import Isolated, column
+from tests.support import LABELS, Isolated, column
 from tests.test_furniture import typed
 
 SENTENCES = [f"Sentence {number} stays in full." for number in range(12)]
@@ -100,6 +100,19 @@ class Pictures(Drawn):
         self.assertEqual(result.images, 1)
         self.assertNotIn("> One", markdown)
         self.service.assert_not_called()
+
+    def test_a_pasted_diagram_stays_unless_allowed(self):
+        self.ocr_returns(LABELS)
+
+        def paste(sheet):
+            self.prose(sheet)
+            sheet.insert_image(pymupdf.Rect(100, 420, 400, 620), stream=fixtures.png(fixtures.text_image("box")))
+        source = self.page(paste)
+        result, _ = self.convert(source)
+        self.service.assert_not_called()
+        self.assertIn("1 pasted picture not described", " ".join(result.warnings))
+        self.configure(send_pasted_pictures=True)
+        self.assertEqual(self.convert(source)[0].diagrams_described, 1)
 
     def test_a_receipt_alone_on_a_page_is_a_scan_and_never_leaves(self):
         self.ocr_returns(column("Total", "12.50", "Cash", "Change", "Thanks"))
