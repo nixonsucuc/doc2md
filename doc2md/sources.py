@@ -1,5 +1,6 @@
 import csv
 import io
+import mimetypes
 import re
 import sys
 import tempfile
@@ -15,16 +16,19 @@ from types import SimpleNamespace
 from charset_normalizer import from_bytes
 from olefile import OleFileIO
 
-from . import macos
+from . import macos, word
 from .images import ImageFolder, adopt_images, from_archive, from_folder
+from .html_tables import square_tables
 from .layout import render_table
 from .model import Document, Page, Table, Unit
 from .pdf import read_pdf
+from .slides import with_list_marks
 from .spreadsheet import read_spreadsheet
 
 SLIDE_MARKER = re.compile(r"<!-- Slide number: \d+ -->\n?")
 BLANK_HEADER = re.compile(r"^\|(?: +\|)+\n(\|(?: --- \|)+)\n(\|.*\|)$", re.MULTILINE)
 TYPED_BULLET = re.compile(r"^[ \t]*•\s+", re.MULTILINE)
+ADDRESS = re.compile(r"\]\([^)]*\)|https?://\S+")
 WORD_LINK = re.compile(r'HYPERLINK +"([^"\s]+)"(?: *\\\\\w(?: +"[^"]*")?)* *')
 OUTLOOK_NAMES = {"__substg1.0_3707001F": "utf-16-le", "__substg1.0_3707001E": "cp1252"}
 OUTLOOK_DATA = "__substg1.0_37010102"
@@ -64,11 +68,15 @@ def read_document(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: 
     if suffix == ".zip":
         return read_archive(path, images, scans)
 
-    markdown = to_markdown(path.read_bytes(), suffix)
+    markdown = to_markdown(with_list_marks(path) if suffix == ".pptx" else path.read_bytes(), suffix)
     if suffix not in PACKAGES:
         return Document([adopt_images(markdown, images, from_folder(path.parent))])
     with zipfile.ZipFile(path) as package:
         resolve = from_archive(package)
+        if suffix == ".docx":
+            margins, warnings = word.margins(package)
+            markdown = "\n\n".join(filter(None, [markdown, word.comments(package), margins]))
+            return Document([adopt_images(markdown, images, resolve)], warnings=warnings)
         if suffix != ".pptx":
             return Document([adopt_images(markdown, images, resolve)])
         slides = [adopt_images(slide, images, resolve) for slide in SLIDE_MARKER.split(markdown)[1:]]
@@ -125,6 +133,9 @@ def read_collection(entries: dict[str, Fetch], images: ImageFolder, scans: Image
 def to_markdown(data: bytes, suffix: str) -> str:
     sys.modules.setdefault("magika", SimpleNamespace(Magika=TrustsTheExtension))
     from markitdown import MarkItDown, StreamInfo
+    from markitdown.converters._markdownify import _CustomMarkdownify
+
+    _CustomMarkdownify.convert_soup = convert_squared_soup
 
     if suffix in PLAIN_TEXTS:
         data = decode(data).encode("utf-8")
@@ -138,6 +149,13 @@ def to_markdown(data: bytes, suffix: str) -> str:
         keep_data_uris=True,
     ).text_content
     return BLANK_HEADER.sub(r"\2\n\1", markdown)
+
+
+def convert_squared_soup(converter, soup) -> str:
+    from markdownify import MarkdownConverter
+
+    square_tables(soup)
+    return MarkdownConverter.convert_soup(converter, soup)
 
 
 class TrustsTheExtension:
@@ -193,7 +211,8 @@ def read_email(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
         placed.append(part)
         return part.get_payload(decode=True)
 
-    page = adopt_images(email_body(message), images, resolve)
+    body, parts = sort_parts(message)
+    page = adopt_images("\n\n".join(body), images, resolve)
     for part in pictures:
         if part in placed:
             continue
@@ -206,10 +225,13 @@ def read_email(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
 
     headers = [f"**{name}:** {message[name]}" for name in ("From", "To", "Cc", "Date") if message[name]]
     attachments = [
-        (part.get_filename() or "attached message.eml", content_of(part))
-        for part in message.iter_attachments() if part.get_content_maintype() != "image"
+        (part.get_filename() or unnamed(part), content_of(part))
+        for part in parts if part.get_content_maintype() != "image"
     ]
-    names = [part.get_filename() for part in message.iter_attachments() if part.get_filename()]
+    names = [
+        part.get_filename() for part in parts
+        if part.get_filename() and (part.is_attachment() or part not in placed)
+    ]
     if names:
         headers.append(f"**Attachments:** {', '.join(names)}")
     subject = f"# {message['Subject']}" if message["Subject"] else ""
@@ -257,11 +279,38 @@ def with_attachments(
     return message
 
 
-def email_body(message: EmailMessage) -> str:
-    body = message.get_body(preferencelist=("plain", "html"))
-    if body is None:
-        return ""
-    content = body.get_content()
-    if body.get_content_type() == "text/html":
+def unnamed(part: EmailMessage) -> str:
+    if part.get_content_type() == "message/rfc822":
+        return "attached message.eml"
+    return f"unnamed attachment{mimetypes.guess_extension(part.get_content_type()) or ''}"
+
+
+def sort_parts(part: EmailMessage) -> tuple[list[str], list[EmailMessage]]:
+    if part.get_content_maintype() == "multipart":
+        children = list(part.iter_parts())
+        is_alternative = part.get_content_subtype() == "alternative"
+        if is_alternative:
+            children.sort(key=lambda child: child.get_content_type() != "text/plain")
+        texts: list[str] = []
+        attachments: list[EmailMessage] = []
+        for child in children:
+            found, others = sort_parts(child)
+            attachments += others
+            if not is_alternative or not texts or says_more("\n".join(found), "\n".join(texts)):
+                texts += found
+        return texts, attachments
+    kind = part.get_content_type()
+    if kind not in ("text/plain", "text/html") or part.is_attachment() or part.get_filename():
+        return [], [part]
+    content = part.get_content()
+    if kind == "text/html":
         content = to_markdown(content.encode("utf-8"), ".html")
-    return content.strip()
+    return [content.strip()] if content.strip() else [], []
+
+
+def says_more(candidate: str, kept: str) -> bool:
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"\w+", ADDRESS.sub(" ", text).lower()))
+
+    new = words(candidate)
+    return len(new - words(kept)) > len(new) / 2
