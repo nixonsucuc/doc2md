@@ -2,7 +2,7 @@
 
 **Turn documents and scans into clean Markdown for ChatGPT, Claude or your notes.**
 
-doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python, no Terminal and no AI models to download. When it knows it could not read something, it says so inside the file.
+doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python and no AI models to download. When it knows it could not read something, it says so inside the file.
 
 <img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a spreadsheet and an email, each converted and ready to copy">
 
@@ -55,13 +55,27 @@ These are the known weak spots:
 
 ### Mac app
 
-Download the 70 MB disk image from the [Releases](https://github.com/nixonsucuc/doc2md/releases) page and drag `doc2md.app` to Applications. It needs macOS 26 on Apple silicon. There is no Python to install, no Terminal to open and no AI model to download.
+It needs macOS 26 on Apple silicon. There is no Python to install and no AI model to download. Paste this into Terminal:
 
-The app is not notarised by Apple. The first time you open it, go to **System Settings > Privacy & Security > Open Anyway**.
+```bash
+curl -fsSL https://raw.githubusercontent.com/nixonsucuc/doc2md/main/install.sh | bash
+```
+
+[The script](install.sh) downloads the latest release, checks it and puts `doc2md.app` in Applications. It opens without a warning. Run it again to update.
+
+**Without Terminal:** download the 70 MB disk image from the [Releases](https://github.com/nixonsucuc/doc2md/releases) page and drag `doc2md.app` to Applications. Apple has not notarised the app, so macOS will say it was not opened. Click **Done**, then go to **System Settings > Privacy & Security > Open Anyway**. You only do this once.
+
+**With Homebrew:** `brew install --cask nixonsucuc/tap/doc2md`. The same warning applies.
 
 ### Command line and building from source
 
-You need Python 3.11 or newer. On macOS 26 with Apple's Command Line Tools, `mac/build.sh` builds `doc2md.app` into `~/Applications` and installs the Apple Vision helper:
+You need Python 3.11 or newer. For the command line alone, on any system:
+
+```bash
+pipx install git+https://github.com/nixonsucuc/doc2md
+```
+
+On macOS 26 with Apple's Command Line Tools, `mac/build.sh` builds `doc2md.app` into `~/Applications` and installs the Apple Vision helper:
 
 ```bash
 git clone https://github.com/nixonsucuc/doc2md && cd doc2md
