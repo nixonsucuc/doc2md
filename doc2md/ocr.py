@@ -41,6 +41,9 @@ def read_images(
     readings: dict[Path, Reading] = {}
     if engine != "tesseract" and os.access(APPLE_VISION, os.X_OK):
         readings = read_with_apple_vision(paths, languages, on_preparing)
+        refused = [path for path in paths if path not in readings]
+        if readings and refused:
+            readings |= read_with_apple_vision(refused, languages, ignore)
     unread = [path for path in paths if not readings.get(path)]
     if unread and engine != "vision" and shutil.which("tesseract"):
         readings |= read_with_tesseract(unread, languages)

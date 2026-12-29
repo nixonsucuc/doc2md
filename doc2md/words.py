@@ -1,3 +1,4 @@
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
@@ -27,6 +28,8 @@ class Word:
     url: str = ""
 
     def gap(self, other: "Word") -> float:
+        if abs(self.baseline - other.baseline) > RAISED_MAX_LIFT * max(self.size, other.size):
+            return math.inf
         return max(self.start - other.end, other.start - self.end) / max(self.size, other.size)
 
     def extended(self, letter: "Word") -> "Word":

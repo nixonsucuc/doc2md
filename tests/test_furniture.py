@@ -100,3 +100,12 @@ class TextPages(unittest.TestCase):
     def test_styled_headers_match(self):
         pages = [typed("Body", [header]) for header in ("**Form 9**", "Form 9", "<sup>Form 9</sup>")]
         self.assertEqual(strip(pages)[0][1], "Body")
+
+    def test_a_running_head_taken_for_a_heading_goes(self):
+        pages = [typed("Body", [f"The Constitution {number}"]) for number in (3, 5, 7)]
+        pages.insert(1, typed("# 4 The Constitution\n\nBody"))
+        self.assertEqual(strip(pages)[1], ("4", "Body"))
+
+    def test_a_heading_under_its_own_running_head_stays(self):
+        pages = [typed("# Overview\n\nBody", ["Overview"]) for _ in range(3)]
+        self.assertEqual(strip(pages)[0][1], "# Overview\n\nBody")

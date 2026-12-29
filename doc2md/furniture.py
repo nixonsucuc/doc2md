@@ -61,10 +61,6 @@ def scanned_edges(page: Page) -> list[tuple[str, Line]]:
     return [(line.text, line) for line in lines if in_margin(line) and line.width < measure * MAX_WIDTH]
 
 
-def typed_edges(page: Page) -> list[tuple[str, str]]:
-    return [(plain(text), text) for text in (*page.header, *page.footer)]
-
-
 def plain(markdown: str) -> str:
     return " ".join(MARKUP.sub("", markdown).split())
 
@@ -74,14 +70,29 @@ def keys(text: str, index: int) -> set[str]:
     return {signature(text), f"page{numeric(number) - index}" if number else ""} - {""}
 
 
+def wording(text: str) -> str:
+    return signature(text).replace("#", "")
+
+
+def label_openings(pages: list[Page]) -> None:
+    headers = Counter(heading for page in pages for heading in {wording(plain(text)) for text in page.header})
+    for page in pages:
+        opening, _, rest = page.text.partition("\n\n")
+        if not page.header and headers[wording(plain(opening))] >= MIN_PAGES:
+            page.header, page.text = [opening], rest
+
+
 def strip_furniture(pages: list[Page]) -> None:
     pages = [page for page in pages if page.unit is Unit.PAGE]
-    edges = [[*scanned_edges(page), *typed_edges(page)] for page in pages]
+    label_openings(pages)
+    edges = [
+        [*scanned_edges(page), *((plain(text), text) for text in (*page.header, *page.footer))] for page in pages
+    ]
     appearances = Counter(
         key for index, found in enumerate(edges) for key in set().union(*(keys(text, index) for text, _ in found))
     )
     running = {key for key, count in appearances.items() if count >= MIN_PAGES}
-    printed = {
+    counts = {
         key: keep_ascending([
             next((page_number(text) for text, _ in found if key in keys(text, index)), "")
             for index, found in enumerate(edges)
@@ -91,13 +102,13 @@ def strip_furniture(pages: list[Page]) -> None:
 
     numbers = []
     for index, (page, found) in enumerate(zip(pages, edges)):
-        repeated = [(keys(text, index) & running, edge) for text, edge in found if keys(text, index) & running]
-        gone = [edge for _, edge in repeated]
+        repeated = {key: edge for text, edge in found for key in keys(text, index) & running}
+        gone = list(repeated.values())
         page.header = [text for text in page.header if text not in gone]
         page.footer = [text for text in page.footer if text not in gone]
         if page.facsimile:
             page.facsimile.reading = [item for item in page.facsimile.reading if item not in gone]
-        numbers.append(next((printed[key][index] for found_keys, _ in repeated for key in found_keys if printed[key][index]), ""))
+        numbers.append(next(filter(None, (counts[key][index] for key in repeated)), ""))
 
     for page, number in zip(pages, keep_ascending(numbers)):
         page.printed_number = number

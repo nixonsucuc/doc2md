@@ -57,6 +57,8 @@ Measured on 23 public PDFs, 965 pages (29 December 2026, PyMuPDF 2.3, pypdfium2 
 |---|---|---|
 | `SCAN_MIN_COVER` | 0.5 | Share of the page under images when nothing is typed on it. Scans fill the page. |
 | `GARBLED_MIN_SHARE` | 0.1 | Share of letters the font cannot name. A broken paper had 71% on a typical page; the other 22 files had none that high. |
+| `HEADING_MIN_SHARE` | 0.04 | A heading size used by fewer than this share of a document's headings takes the level of the nearest common size. Without it, a 303-page report put its chart titles at level 6. |
+| `DEEPEST_HEADING` | 6 | Markdown has no seventh level. |
 | `HIDDEN_MIN_WHITENESS` | 0.95 | Print-shop notes in a government report are pure white. |
 | `HIDDEN_MAX_CONTRAST` | 8 | Grey levels between the lightest and darkest point behind white text. White text on a coloured band is visible and stays. |
 | `WORD_GAP` | 0.15 | Space between letters, in letter sizes, that ends a word. |

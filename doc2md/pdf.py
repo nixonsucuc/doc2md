@@ -9,6 +9,7 @@ import pymupdf
 
 from . import regions
 from .images import ImageFolder
+from .layout import LIST_MARKER
 from .model import Document, Figure, Kind, Link, Page, Unit, numbered
 from .regions import Region, Role
 from .second_reading import SecondReader
@@ -108,7 +109,9 @@ def compose(page: Page, sheet: pymupdf.Page, layout: list[Region], images: Image
                 body.append(figure.markdown)
         else:
             body.append(region.text)
-    page.text = "\n\n".join(filter(None, body))
+    body = [text for text in body if text]
+    for text, following in zip(body, [*body[1:], ""]):
+        page.text += text + ("\n" if LIST_MARKER.match(text) and LIST_MARKER.match(following) else "\n\n")
 
 
 def is_garbled(layout: list[Region]) -> bool:
@@ -126,7 +129,7 @@ def is_scanned(sheet: pymupdf.Page, layout: list[Region]) -> bool:
 
 
 def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
-    lengths = [len(line.text) for region in layout if region.role is not Role.TABLE for line in region.lines]
+    lengths = [len(line.text) for region in layout if region.role is Role.BODY for line in region.lines]
     return (
         len(lengths) >= DIAGRAM_MIN_LINES
         and statistics.mean(lengths) <= DIAGRAM_MAX_LINE_LENGTH

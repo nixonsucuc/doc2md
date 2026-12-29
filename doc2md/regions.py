@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 
@@ -11,6 +12,8 @@ from .model import Line
 from .tables import fill_table
 from .words import TypedLine, Word, base, centre, on_one_line, read_lines
 
+HEADING_MIN_SHARE = 0.04
+DEEPEST_HEADING = 6
 HIDDEN_MIN_WHITENESS = 0.95
 HIDDEN_MAX_CONTRAST = 8
 INVISIBLE = 3
@@ -40,13 +43,22 @@ class Region:
 
 def read(pdf: pymupdf.Document) -> list[list[Region]]:
     parsed = parse_document(pdf, use_ocr=False, invisible_text="IGNORE")
-    return [read_page(sheet, layout) for sheet, layout in zip(pdf, parsed.pages)]
+    levels = heading_levels([box.max_fontsize for page in parsed.pages for box in page.boxes if box.max_fontsize])
+    return [read_page(sheet, layout, levels) for sheet, layout in zip(pdf, parsed.pages)]
 
 
-def read_page(sheet: pymupdf.Page, layout: PageLayout) -> list[Region]:
+def heading_levels(sizes: list[int]) -> dict[int, int]:
+    counts = Counter(sizes)
+    ranks = [size for size in sorted(counts, reverse=True) if size == max(sizes) or counts[size] >= HEADING_MIN_SHARE * len(sizes)][:DEEPEST_HEADING]
+    return {size: 1 + min(range(len(ranks)), key=lambda rank: abs(ranks[rank] - size)) for size in counts}
+
+
+def read_page(sheet: pymupdf.Page, layout: PageLayout, heading_levels: dict[int, int]) -> list[Region]:
     lines = read_lines(sheet)
     body_size = typical([base(line).size for line in lines], [line.text for line in lines]) if lines else 0.0
-    levels = create_list_item_levels(layout.boxes)
+    levels = create_list_item_levels(layout.boxes) | {
+        index: heading_levels[box.max_fontsize] for index, box in enumerate(layout.boxes) if box.max_fontsize
+    }
     owned, strays = share_out(lines, layout.boxes)
     regions = []
     for index, box in enumerate(layout.boxes):
@@ -97,7 +109,7 @@ def write(box: LayoutBox, lines: list[TypedLine], level: int) -> str:
         case "table" if box.table["cells"]:
             return render_table(fill_table(box.table["cells"], lines))
         case "title" | "section-header":
-            return typeset.heading(lines, box.header_level)
+            return typeset.heading(lines, level)
         case "list-item":
             return typeset.items(lines, level)
         case "picture" | "formula":

@@ -57,6 +57,10 @@ class Typesetting(unittest.TestCase):
     def test_a_style_change_inside_a_word_adds_no_space(self):
         self.assertEqual(paragraph([TypedLine((word("EN", 0, style=BOLD), word("-DE", 12)))]), "EN-DE")
 
+    def test_a_style_that_runs_over_two_lines_is_marked_once(self):
+        lines = [typed("Cost of", style=BOLD), typed("a home", 0, 14, style=BOLD), typed("Keep", 0, 28, style=pymupdf.TEXT_FONT_ITALIC)]
+        self.assertEqual(paragraph(lines), "**Cost of a home** *Keep*")
+
     def test_links_sit_on_their_words(self):
         line = TypedLine((*typed("See the").words, word("guide", 60, url="https://example.com/a")))
         self.assertEqual(paragraph([line]), "See the [guide](https://example.com/a)")
@@ -69,6 +73,14 @@ class Typesetting(unittest.TestCase):
         style = pymupdf.TEXT_FONT_MONOSPACED
         lines = [typed("GET /", style=style), TypedLine((word("Host:", 12, 14, style),))]
         self.assertEqual(paragraph(lines), "```\nGET /\n  Host:\n```")
+
+
+class HeadingLevels(unittest.TestCase):
+    def test_rare_sizes_take_the_nearest_common_level(self):
+        self.assertEqual(regions.heading_levels([20, *[14] * 40, 13, *[11] * 40]), {20: 1, 14: 2, 13: 2, 11: 3})
+
+    def test_no_heading_goes_below_the_sixth_level(self):
+        self.assertEqual(max(regions.heading_levels([30, 28, 26, 24, 22, 20, 18, 16]).values()), 6)
 
 
 class Pages(Isolated):
