@@ -46,6 +46,7 @@ class Region:
     area: pymupdf.Rect
     text: str
     lines: tuple[Line, ...] = ()
+    image: int = 0
 
 
 def set_upright(sheet: pymupdf.Page) -> None:
@@ -95,9 +96,9 @@ def read_page(sheet: pymupdf.Page, layout: PageLayout, heading_levels: dict[int,
 
 def loose_pictures(sheet: pymupdf.Page, layout: list[Region]) -> list[Region]:
     taken = [region.area for region in layout if region.role is Role.PICTURE]
-    placed = [pymupdf.Rect(image["bbox"]) & sheet.rect for image in sheet.get_image_info()]
+    placed = [(pymupdf.Rect(image["bbox"]) & sheet.rect, image["xref"]) for image in sheet.get_image_info(xrefs=True)]
     return [
-        Region(Role.PICTURE, area, "") for area in placed
+        Region(Role.PICTURE, area, "", image=image) for area, image in placed
         if not area.is_empty and min(area.width, area.height) >= PICTURE_MIN_SIDE
         and not is_background(sheet, area) and not any(centre(area) in other for other in taken)
     ]

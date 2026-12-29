@@ -14,7 +14,7 @@ doc2md is a free Mac app and command-line tool that keeps structure, tables and 
 
 **You can cite every page.** PDFs of two pages or more mark where each page starts, including the page number printed on the paper when there is one. Presentations mark each slide. Repeated running headers and footers are removed.
 
-**Nothing goes missing in silence.** Unread pages, skipped diagrams, Excel charts, uncalculated formulas, and unreadable files inside folders, emails or ZIP archives are named at the end of the file.
+**Nothing goes missing in silence.** Unread pages, skipped diagrams, invisible text, Excel charts, uncalculated formulas, and unreadable files inside folders, emails or ZIP archives are named at the end of the file. A second reader checks the numbers on every PDF page, and pages where the two disagree are named too.
 
 Here is how the output looks, with a page mark, a table, a PDF highlight and a named gap:
 
@@ -43,7 +43,7 @@ Here is how the output looks, with a page mark, a table, a PDF highlight and a n
 
 ### Mac app
 
-Download the 33 MB disk image from the [Releases](https://github.com/nixonsucuc/doc2md/releases) page and drag `doc2md.app` to Applications. It needs macOS 26 on Apple silicon. There is no Python to install, no Terminal to open and no AI model to download.
+Download the 70 MB disk image from the [Releases](https://github.com/nixonsucuc/doc2md/releases) page and drag `doc2md.app` to Applications. It needs macOS 26 on Apple silicon. There is no Python to install, no Terminal to open and no AI model to download.
 
 The app is not notarised by Apple. The first time you open it, go to **System Settings > Privacy & Security > Open Anyway**.
 
@@ -95,7 +95,7 @@ cat "$(doc2md report.pdf)"           # stdout prints only the Markdown file path
 
 Exit status is 1 if any file fails; the rest still convert.
 
-The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second.
+The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second. PDFs take about a fifth of a second per page.
 
 ## Diagram descriptions
 
@@ -131,8 +131,10 @@ doc2md is for everyday documents and scans on a Mac. You get tables, headings, p
 
 ## Built on
 
-[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PDFium](https://pdfium.googlesource.com/pdfium/) through [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract) and [Pillow](https://pillow.readthedocs.io/). Free under the MIT licence. `mac/build.sh --standalone` packages an Apple silicon app that needs no Python.
+[PyMuPDF](https://github.com/pymupdf/PyMuPDF), [MarkItDown](https://github.com/microsoft/markitdown), [PDFium](https://pdfium.googlesource.com/pdfium/) through [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract) and [Pillow](https://pillow.readthedocs.io/). `mac/build.sh --standalone` packages an Apple silicon app that needs no Python.
+
+doc2md's own code is under the MIT licence. The Mac app also contains PyMuPDF and MuPDF, so the app as a whole is distributed under the [GNU AGPL 3.0](https://www.gnu.org/licenses/agpl-3.0.html). Links to the exact source are in `Contents/Resources/licenses/SOURCE.txt` inside the app.
 
 ## Contributing
 
-Install with `pip3 install -e ".[test]"`. Run `python3 -m unittest discover -s tests -t .` to run the test suite in seconds with no network calls. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).
+Install with `pip3 install -e .`. Run `python3 -m unittest discover -s tests -t .` to run the test suite in seconds with no network calls. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).

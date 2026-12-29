@@ -90,6 +90,17 @@ class Pictures(Drawn):
         result, _ = self.convert(self.page(catalogue), use_vision=False)
         self.assertEqual(result.images, len(colours))
 
+    def test_a_photo_under_text_is_kept_without_the_text_and_never_leaves(self):
+        self.ocr_returns(column("One", "Two", "Three", "Four", "Five", "Six"))
+
+        def cover(sheet):
+            sheet.insert_image(pymupdf.Rect(60, 100, 540, 460), stream=fixtures.png(fixtures.gradient_photo()))
+            self.prose(sheet)
+        result, markdown = self.convert(self.page(cover))
+        self.assertEqual(result.images, 1)
+        self.assertNotIn("> One", markdown)
+        self.service.assert_not_called()
+
     def test_a_receipt_alone_on_a_page_is_a_scan_and_never_leaves(self):
         self.ocr_returns(column("Total", "12.50", "Cash", "Change", "Thanks"))
         receipt = fixtures.png(fixtures.text_image("Total 12.50", "Cash", size=(400, 700)))

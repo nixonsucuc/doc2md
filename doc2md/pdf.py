@@ -165,13 +165,24 @@ def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[
 
 
 def original(sheet: pymupdf.Page, region: Region, placed: list[dict]) -> bytes:
+    if region.image:
+        return stored_image(sheet, region.image)
     if len(placed) != 1 or region.lines or not placed[0]["xref"]:
         return b""
     area, turn = pymupdf.Rect(placed[0]["bbox"]), placed[0]["transform"]
     if abs(area & region.area) < ORIGINAL_MIN_COVER * abs(region.area) or turn[0] <= 0 or turn[3] <= 0:
         return b""
-    image = sheet.parent.extract_image(placed[0]["xref"])
-    return image["image"] if image and not image["smask"] and image["ext"] in ("png", "jpeg") else b""
+    return b"" if sheet.parent.extract_image(placed[0]["xref"])["smask"] else stored_image(sheet, placed[0]["xref"])
+
+
+def stored_image(sheet: pymupdf.Page, image: int) -> bytes:
+    stored = pymupdf.Pixmap(sheet.parent, image)
+    if stored.colorspace is None:
+        return b""
+    file = sheet.parent.extract_image(image)
+    if file["ext"] in ("png", "jpeg") and stored.n - stored.alpha <= pymupdf.csRGB.n:
+        return file["image"]
+    return pymupdf.Pixmap(pymupdf.csRGB, stored).tobytes("jpeg", jpg_quality=RENDER_QUALITY)
 
 
 def render(sheet: pymupdf.Page, area: pymupdf.Rect, folder: ImageFolder, kind: Kind) -> Figure:
