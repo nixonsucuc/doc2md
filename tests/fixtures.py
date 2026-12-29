@@ -1,275 +1,228 @@
-"""
-Fixture documents for the doc2md test suite.
-
-Everything is generated at test time rather than committed as binary blobs, so
-the repository stays small and the fixtures stay readable and adjustable.
-"""
-
+import base64
+import io
+import zipfile
+from email.message import EmailMessage
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import fitz
 from PIL import Image, ImageDraw, ImageFont
 
+BODY = (
+    "The company expanded into three new markets during the period under review, and revenue "
+    "rose in every region where stores had been open for more than a year. "
+)
 
-def make_text_image(path: Path, text: str = "INVOICE TOTAL: 4250 USD") -> Path:
-    """
-    A clean black-on-white image with legible text — the OCR target.
 
-    The font is deliberately large: Pillow's 11px bitmap default is small enough
-    that tesseract misreads digits, which would make OCR assertions flaky for
-    reasons that have nothing to do with this project.
-    """
-    img = Image.new("RGB", (900, 200), "white")
-    draw = ImageDraw.Draw(img)
-    draw.text((20, 70), text, fill="black", font=ImageFont.load_default(size=48))
-    img.save(path)
+def png(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def text_image(*lines: str, size=(1000, 300), paper="white") -> Image.Image:
+    image = Image.new("RGB", size, paper)
+    draw = ImageDraw.Draw(image)
+    for row, line in enumerate(lines):
+        draw.text((30, 40 + row * 70), line, fill="black", font=ImageFont.load_default(size=44))
+    return image
+
+
+def flowchart() -> Image.Image:
+    image = Image.new("RGB", (500, 400), "white")
+    draw = ImageDraw.Draw(image)
+    for row in range(3):
+        draw.rectangle([50, 40 + row * 120, 250, 120 + row * 120], outline="black", width=4)
+        draw.line([150, 120 + row * 120, 150, 160 + row * 120], fill="black", width=4)
+    return image
+
+
+def gradient_photo(size=(800, 600)) -> Image.Image:
+    width, height = size
+    red = Image.linear_gradient("L").rotate(90).resize(size).point(lambda v: 30 + v * 170 // 255)
+    green = Image.linear_gradient("L").resize(size).point(lambda v: 40 + v * 160 // 255)
+    blue = Image.radial_gradient("L").resize(size).point(lambda v: 50 + v * 140 // 255)
+    return Image.merge("RGB", (red, green, blue))
+
+
+def dense_scan(paper: tuple[int, int, int]) -> Image.Image:
+    image = Image.new("RGB", (900, 1200), paper)
+    draw = ImageDraw.Draw(image)
+    for row in range(55):
+        draw.text((20, 15 + row * 21), "body copy line of text " * 3, fill=(25, 25, 25),
+                  font=ImageFont.load_default(size=15))
+    return image
+
+
+def small_logo() -> Image.Image:
+    image = Image.new("RGB", (149, 125), "white")
+    ImageDraw.Draw(image).ellipse([20, 20, 120, 100], fill="black")
+    return image
+
+
+def report_pdf(path: Path, pages: int = 4, title: str = "") -> Path:
+    pdf = fitz.open()
+    for number in range(pages):
+        page = pdf.new_page()
+        page.insert_text((72, 40), "ANNUAL REVIEW", fontsize=9)
+        page.insert_text((72, 90), f"Section {'ABCDEFGH'[number]}", fontsize=18)
+        page.insert_textbox(fitz.Rect(72, 110, 520, 300), BODY * 2, fontsize=12)
+    pdf.set_metadata({"title": title})
+    pdf.save(path)
     return path
 
 
-def make_diagram_image(path: Path) -> Path:
-    """Few colours, dense straight edges — the shape a flowchart has."""
-    img = Image.new("RGB", (500, 400), "white")
-    draw = ImageDraw.Draw(img)
-    for i in range(3):
-        draw.rectangle([50, 40 + i * 120, 250, 120 + i * 120], outline="black", width=4)
-        draw.line([150, 120 + i * 120, 150, 160 + i * 120], fill="black", width=4)
-    img.save(path)
+def scanned_pdf(path: Path, *pages: Image.Image) -> Path:
+    pdf = fitz.open()
+    for image in pages:
+        page = pdf.new_page()
+        page.insert_image(page.rect, stream=png(image))
+    pdf.save(path)
     return path
 
 
-def make_photo_image(path: Path) -> Path:
-    """
-    A deterministic stand-in for a photograph: a full-range tonal gradient with
-    fine grain on top. The wide tonal range is what distinguishes a photo from
-    line art — pure noise does not, because averaging keeps its grayscale
-    spread well below the threshold.
-    """
-    img = Image.new("RGB", (400, 300))
-    px = img.load()
-    seed = 12345
-    for y in range(300):
-        for x in range(400):
-            seed = (1103515245 * seed + 12345) % (2**31)
-            grain = seed % 24
-            base = int(x / 400 * 231)
-            px[x, y] = (
-                min(255, base + grain),
-                min(255, base + (grain * 2) % 24),
-                min(255, base + (grain * 3) % 24),
-            )
-    img.save(path)
+def illustrated_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    for heading, image in (("Quarterly report", text_image("INVOICE 4250")), ("Process overview", flowchart())):
+        page = pdf.new_page()
+        page.insert_text((72, 100), heading, fontsize=20)
+        page.insert_text((72, 140), BODY[:75], fontsize=11)
+        page.insert_image(fitz.Rect(72, 180, 372, 400), stream=png(image))
+    pdf.save(path)
     return path
 
 
-def make_wide_banner(path: Path) -> Path:
-    """
-    A wide, hard-edged, few-colour graphic (aspect 4.5). Exercises the
-    aspect-ratio branch of classify_image, which discards long thin graphics as
-    decorative rules.
-    """
-    img = Image.new("RGB", (900, 200), "white")
-    draw = ImageDraw.Draw(img)
-    # Full-height solid bars, so downsampling introduces almost no intermediate
-    # tones and the unique-colour count stays under MAX_COLORS_DIAGRAM.
-    for i in range(3):
-        draw.rectangle([i * 300, 0, i * 300 + 150, 200], fill="black")
-    img.save(path)
+def draw_diagram(page: fitz.Page) -> None:
+    for index in range(24):
+        page.draw_circle((60 + (index % 6) * 80, 80 + (index // 6) * 90), 20)
+    for index, label in enumerate(["Mission", "People", "Money", "Places", "Hiring", "Training", "Grants", "Theatre"]):
+        page.insert_text((40 + (index % 4) * 120, 500 + (index // 4) * 60), label, fontsize=12)
+
+
+def drawn_diagram_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    page = pdf.new_page()
+    draw_diagram(page)
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(30, 480, 110, 510), "uri": "https://example.com/mission"})
+    pdf.save(path)
     return path
 
 
-def make_icon_image(path: Path) -> Path:
-    """Below MIN_IMAGE_SIZE — should be skipped as a bullet or spacer."""
-    Image.new("RGB", (16, 16), "blue").save(path)
+def repeated_diagram_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    for _ in range(2):
+        draw_diagram(pdf.new_page())
+    pdf.save(path)
     return path
 
 
-def make_pdf(path: Path, workdir: Path) -> Path:
-    """A two-page PDF with a text layer plus one text image and one diagram."""
-    text_img = make_text_image(workdir / "_pdf_text.png")
-    diagram = make_diagram_image(workdir / "_pdf_diagram.png")
-
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text((72, 100), "Quarterly Report", fontsize=20)
-    page.insert_text((72, 140), "Revenue grew across all regions this quarter.", fontsize=11)
-    page.insert_image(fitz.Rect(72, 180, 372, 280), filename=str(text_img))
-
-    page2 = doc.new_page()
-    page2.insert_text((72, 100), "Process Overview", fontsize=16)
-    page2.insert_image(fitz.Rect(72, 130, 372, 370), filename=str(diagram))
-
-    doc.save(str(path))
-    doc.close()
+def epub(path: Path, chapters: dict[str, str], images: dict[str, Image.Image]) -> Path:
+    items = "".join(f'<item id="c{index}" href="{name}"/>' for index, name in enumerate(chapters))
+    spine = "".join(f'<itemref idref="c{index}"/>' for index in range(len(chapters)))
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("META-INF/container.xml", '<container><rootfile full-path="OEBPS/content.opf"/></container>')
+        archive.writestr("OEBPS/content.opf", f"<package><manifest>{items}</manifest><spine>{spine}</spine></package>")
+        for name, body in chapters.items():
+            archive.writestr(f"OEBPS/{name}", f"<html><body>{body}</body></html>")
+        for name, image in images.items():
+            archive.writestr(f"OEBPS/{name}", png(image))
     return path
 
 
-def make_multicolumn_pdf(path: Path) -> Path:
-    """Two text columns side by side — the layout naive extractors interleave."""
-    doc = fitz.open()
-    page = doc.new_page()
-    left = ["Left column line one.", "Left column line two.", "Left column line three."]
-    right = ["Right column line one.", "Right column line two.", "Right column line three."]
-    for i, line in enumerate(left):
-        page.insert_text((60, 120 + i * 20), line, fontsize=10)
-    for i, line in enumerate(right):
-        page.insert_text((320, 120 + i * 20), line, fontsize=10)
-    doc.save(str(path))
-    doc.close()
+def linked_pdf(path: Path, title: str = "") -> Path:
+    pdf = fitz.open()
+    page = pdf.new_page()
+    page.insert_text((72, 100), "Schedule a consultation today", fontsize=12)
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, 88, 240, 104), "uri": "https://example.com/book"})
+    pdf.set_metadata({"title": title})
+    pdf.save(path)
     return path
 
 
-def make_table_pdf(path: Path) -> Path:
-    """A ruled grid with cell text — exercises table detection."""
-    doc = fitz.open()
-    page = doc.new_page()
-    rows = [
-        ("Region", "Revenue", "Growth"),
-        ("North", "1200", "12%"),
-        ("South", "980", "8%"),
-    ]
-    x0, y0, cw, rh = 60, 100, 120, 24
-    for r, row in enumerate(rows):
-        for c, cell in enumerate(row):
-            rect = fitz.Rect(x0 + c * cw, y0 + r * rh, x0 + (c + 1) * cw, y0 + (r + 1) * rh)
-            page.draw_rect(rect, color=(0, 0, 0), width=0.8)
-            page.insert_text((rect.x0 + 4, rect.y0 + 16), cell, fontsize=9)
-    doc.save(str(path))
-    doc.close()
+def linked_words_pdf(path: Path, links: dict[str, str]) -> Path:
+    pdf = fitz.open()
+    page = pdf.new_page()
+    for row, (word, url) in enumerate(links.items()):
+        top = 100 + row * 60
+        page.insert_text((72, top), word, fontsize=12)
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, top - 12, 200, top + 4), "uri": url})
+    pdf.save(path)
     return path
 
 
-def make_scanned_pdf(path: Path, workdir: Path) -> Path:
-    """A page that is one big image with no text layer — must go through OCR."""
-    text_img = make_text_image(workdir / "_scan.png", "SCANNED PAGE CONTENT 9876")
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_image(fitz.Rect(40, 40, 560, 260), filename=str(text_img))
-    doc.save(str(path))
-    doc.close()
+def chapters_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    for number in range(1, 5):
+        page = pdf.new_page()
+        page.insert_text((72, 50), f"Chapter {number}", fontsize=22)
+        page.insert_textbox(fitz.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+    pdf.save(path)
     return path
 
 
-def make_eml_with_image(path: Path, workdir: Path) -> Path:
-    """An email carrying a PNG screenshot attachment."""
-    import base64
-
-    png = make_text_image(workdir / "_mail_shot.png", "ATTACHED TOTAL: 777")
-    encoded = base64.b64encode(png.read_bytes()).decode()
-    wrapped = "\n".join(encoded[i:i + 76] for i in range(0, len(encoded), 76))
-    path.write_text(
-        "From: Ana <ana@example.com>\n"
-        "Subject: With a screenshot\n"
-        'Content-Type: multipart/mixed; boundary="B"\n'
-        "MIME-Version: 1.0\n"
-        "\n"
-        "--B\n"
-        "Content-Type: text/plain\n"
-        "\n"
-        "See attached.\n"
-        "--B\n"
-        "Content-Type: image/png\n"
-        'Content-Disposition: attachment; filename="shot.png"\n'
-        "Content-Transfer-Encoding: base64\n"
-        "\n" + wrapped + "\n"
-        "--B--\n",
-        encoding="utf-8",
-    )
+def rotated_pdf(path: Path, angle: int) -> Path:
+    pdf = fitz.open()
+    for _ in range(3):
+        page = pdf.new_page(width=600, height=800)
+        page.set_rotation(angle)
+        for top, text in ((40, "ANNUAL REVIEW"), (200, "Opening line of the page"), (230, "Another line of text")):
+            page.insert_text(fitz.Point(36, top) * page.derotation_matrix, text, rotate=angle)
+    pdf.save(path)
     return path
 
 
-def make_eml(path: Path) -> Path:
-    """A multipart email with headers, an HTML body, and one attachment."""
-    path.write_text(
-        "From: Ana <ana@example.com>\n"
-        "To: Beto <beto@example.com>\n"
-        "Subject: Quarterly numbers\n"
-        "Date: Mon, 3 Mar 2025 09:12:00 -0600\n"
-        'Content-Type: multipart/mixed; boundary="BOUND"\n'
-        "MIME-Version: 1.0\n"
-        "\n"
-        "--BOUND\n"
-        "Content-Type: text/html; charset=utf-8\n"
-        "\n"
-        "<p>Revenue was <b>1200</b> in the north region.</p>\n"
-        "--BOUND\n"
-        'Content-Type: text/plain; name="notes.txt"\n'
-        'Content-Disposition: attachment; filename="notes.txt"\n'
-        "\n"
-        "attached notes\n"
-        "--BOUND--\n",
-        encoding="utf-8",
-    )
+def data_uri(image: Image.Image) -> str:
+    return f"data:image/png;base64,{base64.b64encode(png(image)).decode()}"
+
+
+def html(path: Path, body: str) -> Path:
+    path.write_text(f"<html><body>{body}</body></html>", "utf-8")
     return path
 
 
-def make_html(path: Path) -> Path:
-    path.write_text(
-        "<html><body><h1>Test Doc</h1><p>Hello <b>world</b>.</p>"
-        "<ul><li>one</li><li>two</li></ul></body></html>",
-        encoding="utf-8",
-    )
-    return path
-
-
-def make_csv(path: Path) -> Path:
-    path.write_text("region,revenue\nNorth,1200\nSouth,980\n", encoding="utf-8")
-    return path
-
-
-def make_docx(path: Path) -> Path:
-    """
-    A minimal but valid .docx written by hand.
-
-    Avoids depending on python-docx, which is not a runtime dependency of this
-    project and would otherwise be installed only to build a test fixture.
-    """
-    import zipfile
-
-    content_types = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
-        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-        "</Types>"
-    )
-    rels = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-        "</Relationships>"
-    )
-    document = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        "<w:body>"
-        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Design Notes</w:t></w:r></w:p>'
-        "<w:p><w:r><w:t>The pipeline converts documents to Markdown.</w:t></w:r></w:p>"
-        "</w:body></w:document>"
-    )
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", content_types)
-        zf.writestr("_rels/.rels", rels)
-        zf.writestr("word/document.xml", document)
-    return path
-
-
-def build_all(workdir: Path) -> dict[str, Path]:
-    """Generate every fixture into workdir and return them by name."""
-    workdir.mkdir(parents=True, exist_ok=True)
-    return {
-        "pdf": make_pdf(workdir / "sample.pdf", workdir),
-        "pdf_multicolumn": make_multicolumn_pdf(workdir / "multicolumn.pdf"),
-        "pdf_table": make_table_pdf(workdir / "table.pdf"),
-        "pdf_scanned": make_scanned_pdf(workdir / "scanned.pdf", workdir),
-        "docx": make_docx(workdir / "notes.docx"),
-        "html": make_html(workdir / "page.html"),
-        "eml": make_eml(workdir / "message.eml"),
-        "eml_image": make_eml_with_image(workdir / "with_image.eml", workdir),
-        "csv": make_csv(workdir / "data.csv"),
-        "png": make_text_image(workdir / "screenshot.png"),
-        "diagram": make_diagram_image(workdir / "diagram.png"),
-        "photo": make_photo_image(workdir / "photo.png"),
-        "icon": make_icon_image(workdir / "icon.png"),
-        "banner": make_wide_banner(workdir / "banner.png"),
+def docx(path: Path, image: Image.Image) -> Path:
+    main = "http://schemas.openxmlformats.org"
+    drawing = f"{main}/drawingml/2006"
+    relationships = f"{main}/officeDocument/2006/relationships"
+    parts = {
+        "[Content_Types].xml": (
+            f'<Types xmlns="{main}/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="png" ContentType="image/png"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+            'wordprocessingml.document.main+xml"/></Types>'
+        ),
+        "_rels/.rels": (
+            f'<Relationships xmlns="{main}/package/2006/relationships"><Relationship Id="rId1" '
+            f'Type="{relationships}/officeDocument" Target="word/document.xml"/></Relationships>'
+        ),
+        "word/_rels/document.xml.rels": (
+            f'<Relationships xmlns="{main}/package/2006/relationships"><Relationship Id="rId2" '
+            f'Type="{relationships}/image" Target="media/image1.png"/></Relationships>'
+        ),
+        "word/document.xml": (
+            f'<w:document xmlns:w="{main}/wordprocessingml/2006/main" xmlns:a="{drawing}/main" '
+            f'xmlns:wp="{drawing}/wordprocessingDrawing" xmlns:pic="{drawing}/picture" xmlns:r="{relationships}"><w:body>'
+            '<w:p><w:r><w:t>Before the picture.</w:t></w:r></w:p>'
+            '<w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="Picture" descr="Invoice"/><a:graphic>'
+            f'<a:graphicData uri="{drawing}/picture"><pic:pic><pic:blipFill><a:blip r:embed="rId2"/></pic:blipFill>'
+            '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
+            '<w:p><w:r><w:t>After the picture.</w:t></w:r></w:p></w:body></w:document>'
+        ),
     }
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in parts.items():
+            archive.writestr(name, content)
+        archive.writestr("word/media/image1.png", png(image))
+    return path
+
+
+def email(path: Path, image: Image.Image) -> Path:
+    message = EmailMessage()
+    message["Subject"] = "Quarterly numbers"
+    message["From"] = "ana@example.com"
+    message["To"] = "beto@example.com"
+    message.set_content('<p>Revenue was <b>1200</b>.</p><img src="cid:chart"><p>Regards</p>', subtype="html")
+    message.add_related(png(image), "image", "png", cid="<chart>")
+    message.add_attachment(b"notes", "text", "plain", filename="notes.txt")
+    path.write_bytes(message.as_bytes())
+    return path

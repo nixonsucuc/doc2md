@@ -1,0 +1,121 @@
+# Calibration
+
+Every threshold in the code, its value, and what it was measured against. `tests/test_calibration.py` fails when a value here and the code disagree, so change both together, with the new measurement.
+
+The original corpus was 15 private samples (5 photographs, 5 diagrams, 3 scanned documents, 2 logos) plus scanned books. It is no longer on disk. Recalibrating means collecting a new one.
+
+## Is this image worth reading? (`classify.py`)
+
+Colours are counted on a nearest-neighbour downsample. Smooth resampling invents colours: a two-tone logo measured 225 that way and 2 this way.
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `MIN_SIDE` | 50 | Smaller images are icons and bullets. |
+| `LINE_ART_MAX_COLORS` | 64 | Real diagrams are screenshots with 433–2,599 colours. Below 64 is a logo, a rule or an image of text. |
+| `LINE_ART_MIN_EDGES` | 0.02 | Flatter line art may be decoration. It is read, and dropped only if OCR finds nothing. |
+| `LOGO_MAX_SHORT_SIDE` | 200 | Small, compact line art is a logo. |
+| `LOGO_MAX_ASPECT` | 3.0 | Longer shapes are strips of text. |
+| `PHOTO_MIN_COLORS` | 280 | Every photograph exceeded it. |
+| `PHOTO_MIN_SPREAD` | 60 | Grey spread of busy photographs. Diagrams and scans measured 25–67, so edges must agree. |
+| `PHOTO_MIN_EDGES` | 0.05 | See above. |
+| `PHOTO_MAX_EDGES` | 0.06 | Keeps dark, dense newspaper scans out of the smooth-photo rule. |
+| `PHOTO_MAX_PAPER` | 0.05 | Near-white share: photographs 0.0–6.2%, documents 9.8–84.5%. |
+| `PHOTO_MAX_DOMINANT_TONE` | 0.35 | Share on one tone: photographs 3–34%, documents 77–81%. Catches grey paper, which has no white. |
+| `PAPER_LUMINANCE` | 235 | Counts as white paper. |
+| `TONE_HALFWIDTH` | 12 | Counts as the same tone. |
+
+Calling a photo "text" wastes one OCR call. Calling a page "photo" loses its text. Ties go to text.
+
+## Did OCR capture it, or is it a diagram? (`classify.py`)
+
+Pixels cannot separate a screenshotted diagram from a scanned page: colours, spread and edges all overlap. The shape of the OCR output can. Both signals must agree before anything is uploaded.
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `DIAGRAM_MAX_EDGES` | 0.06 | Diagrams 0.017–0.041, scanned pages 0.044–0.084. |
+| `DIAGRAM_MIN_LABELS` | 4 | Fewer loose lines leave no structure to describe. |
+| `DIAGRAM_MAX_WORDS_PER_LINE` | 8.0 | Mean words per line: prose 12.5, diagrams 1.8–5.1. Lines are weighted by their length, so a page of prose with short author lines still reads as prose. |
+
+Lines inside a recognised table do not count as labels, so a table is never sent to the vision model just for being a table. Narrow columns of prose (about 5 words a line) still read as labels.
+
+## Is this PDF page drawn as a diagram? (`pdf.py`)
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `DIAGRAM_MIN_DRAWINGS` | 20 | Vector roadmap 49 drawings; ordinary brochures 13 and 5. |
+| `DIAGRAM_MIN_LINES` | 8 | Fewer lines cannot be scrambled. |
+| `DIAGRAM_MAX_LINE_LENGTH` | 20.0 | Roadmap 12.8 characters a line; brochures 28.7 and 43.5. |
+| `DIAGRAM_MAX_IMAGES` | 2 | Brochures hold 6 to 8. |
+| `ANCHOR_MAX_LENGTH` | 80 | Longer text under a link is the paragraph, not its label. |
+| `ANCHOR_MAX_STRAY_LETTERS` | 1 | Scrambled anchors are full of single letters. |
+
+## Rendering scans (`pdf.py`)
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `RENDER_DPI` | 200 | Tesseract fails below about 150 and only slows above 300. |
+| `RENDER_MAX_LONG_SIDE` | 2600 | A 20×33 inch page box rendered to 27 megapixels. Capped, OCR found 1,411 characters against 1,415. |
+| `RENDER_QUALITY` | 85 | 0.37 MB a page against 5.9 MB as PNG. |
+
+## Rebuilding layout from OCR lines (`layout.py`)
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `PARAGRAPH_GAP` | 1.4 | Lines in a paragraph sit at 1.00–1.15× the pitch, paragraph breaks at 1.5×, sections at 3–4×. |
+| `HEADING_HEIGHT` | 1.3 | Box height of plain body text already varies 0.89–1.22× by which letters are on the line. |
+| `HEADING_MAX_WORDS` | 8 | Longer lines are sentences. |
+| `HEADING_MAX_WIDTH` | 0.8 | Full-width lines are prose whatever their size. |
+| `COLUMN_JUMP` | 0.05 | A jump back up the page is a new column. |
+| `INDENT` | 0.015 | Body lines sit within 0.003 of each other; paragraph openings about 0.027 further right. |
+| `SAME_ROW` | 0.5 | Two boxes within half a line height are one line the engine split. |
+| `MAX_PITCH_IN_LINE_HEIGHTS` | 4.0 | Larger drops are section gaps and would skew the pitch. |
+| `USUAL_PITCH_IN_LINE_HEIGHTS` | 1.5 | Body text: pitch 0.020, height 0.013. |
+| `COMPOUND_PART_MIN_LENGTH` | 4 | Shorter parts ("in-", "con-") are usually syllables. |
+
+Findings that cost time to learn:
+
+- **Never sort lines by position.** Apple Vision already reads column by column. Sorting interleaves the columns.
+- **Type size does not find headings on scans.** By box height, the largest heading on a page ranked 23rd of 72, because capitals have no descenders. Width per character worked on clean pages and promoted eleven lines of noise on a newspaper clipping. Isolation, width and wording do the work; size only supports them.
+- **Known miss:** a title-case heading at body size (`Attitudes of the Head`) stays plain text. A missing heading costs less than a wrong one.
+
+## Running headers and page numbers (`furniture.py`)
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `EDGE_BAND` | 0.08 | Top and bottom share of the page where headers live. |
+| `MAX_WIDTH` | 0.7 | Headers ran 0.20× the median line width; body text 1.00×. |
+| `MIN_PAGES` | 3 | On a 28-page sample the title repeated on 24 pages but the chapter author on only 8. |
+
+Repetition is the only evidence. By position alone, a real heading (`MAKE YOU LAUGH`) looked like a page number.
+
+## OCR engines (`ocr.py`)
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `TESSERACT_MIN_SHORT_SIDE` | 1000 | A 604×401 clipping gave 0 characters, and 1,120 when doubled. |
+| `TESSERACT_MAX_UPSCALE` | 3 | Bounds the cost. |
+
+Twelve synthetic pages, each a ruled 12×4 table of short words and codes, 576 cells (28 December 2026, macOS 27.3):
+
+| Engine | Cells exactly right |
+|---|---|
+| Apple Vision text recogniser alone | 558 |
+| Apple Vision document recogniser alone | 551 |
+| Text recogniser for characters, document recogniser for the grid, Cyrillic lookalikes folded | 575 |
+| Tesseract | 233, with no table structure |
+
+## Choosing a vision model (`vision.py`)
+
+Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round (28 December 2026, free tier, thinking level `high`):
+
+| Model | Arrows found | Wrong | Tokens each | Seconds each |
+|---|---|---|---|---|
+| `gemini-flash-lite-latest`, 3 rounds | 240 of 243 | 3 | 5,400–8,700 | 9–49 |
+| `gemini-helium`, 1 round with an earlier prompt | 81 of 81 | 0 | 3,000–4,200 | 8–97 |
+| `gemini-helium`, 1 round | 43 of 43 | 0 | 3,300–3,500 | 12–44, and two of four gave no answer in four minutes |
+
+With the earlier prompt and its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
+
+The default is a name Google moves to each new release, so it does not go out of date. Each description records the model that actually wrote it. `gemini-helium` is the more accurate choice when a wait is fine.
+
+Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more. The estimate shown before sending starts at 4,500 and then follows what your diagrams cost.

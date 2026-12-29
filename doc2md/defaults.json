@@ -1,0 +1,10 @@
+{
+  "ocr_engine": "auto",
+  "ocr_languages": "eng+spa",
+  "output_dir": "~/Downloads/doc2md",
+  "vision_daily_budget": 250000,
+  "vision_enabled": true,
+  "vision_hard_cap": 50,
+  "vision_model": "gemini-flash-lite-latest",
+  "vision_warn_threshold": 20
+}

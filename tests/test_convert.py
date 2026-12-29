@@ -1,0 +1,307 @@
+import json
+import re
+import zipfile
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+from unittest import mock
+
+from doc2md import ConversionError
+from tests import fixtures
+from tests.support import LABELS, Isolated, column, line
+
+
+class Pdf(Isolated):
+    def test_every_page_is_anchored_and_the_running_head_is_gone(self):
+        result, markdown = self.convert(fixtures.report_pdf(self.tmp / "report.pdf"))
+        self.assertEqual(result.pages, 4)
+        for number, section in enumerate("ABCD", 1):
+            self.assertIn(f"<!-- page {number} -->\n\n# Section {section}\n", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+
+    def test_a_declared_title_leads_unless_the_text_opens_with_a_heading(self):
+        _, titled = self.convert(fixtures.report_pdf(self.tmp / "a.pdf", pages=1, title="Yearbook"))
+        _, headed = self.convert(fixtures.linked_pdf(self.tmp / "b.pdf", title="Bookings"))
+        _, filename = self.convert(fixtures.report_pdf(self.tmp / "c.pdf", pages=1, title="draft.docx"))
+        self.assertTrue(titled.startswith("# Yearbook\n"))
+        self.assertNotIn("Bookings", headed)
+        self.assertNotIn("draft", filename)
+
+    def test_images_follow_the_text_of_their_page(self):
+        self.ocr_returns(column("INVOICE 4250"))
+        result, markdown = self.convert(fixtures.illustrated_pdf(self.tmp / "report.pdf"))
+        self.assertEqual(result.images, 2)
+        first, second = markdown.split("<!-- page 2 -->")
+        self.assertLess(first.index("Quarterly report"), first.index("](images/page1-"))
+        self.assertIn("> INVOICE 4250", first)
+        self.assertIn("](images/page2-", second)
+
+    def test_scanned_pages_become_text_and_leave_no_image(self):
+        self.ocr_returns([line("CONTENTS", bottom=0.9, width=0.1), *column("chapter one opens", "on a quiet street", top=0.8)])
+        result, markdown = self.convert(fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo()))
+        self.assertEqual(result.pages_read_by_ocr, 1)
+        self.assertEqual(markdown, "## CONTENTS\n\nchapter one opens on a quiet street\n")
+        self.assertFalse((Path(result.markdown).parent / "images").exists())
+
+    def test_scans_can_be_kept(self):
+        self.ocr_returns(column("words"))
+        source = fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo())
+        result, markdown = self.convert(source, keep_scans=True)
+        self.assertRegex(markdown, r"^!\[page1\]\(images/page1-\w+\.jpeg\)\n\nwords\n$")
+        self.assertEqual(len(list((Path(result.markdown).parent / "images").iterdir())), 1)
+
+    def test_an_unreadable_scan_is_reported(self):
+        self.ocr_returns([])
+        result, _ = self.convert(fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo()))
+        self.assertEqual(result.warnings, ["No text found on scanned page 1"])
+
+    def test_words_split_across_scanned_lines_use_the_whole_document(self):
+        readings = iter([column("attention-based models"), column("an attention-", "based famil-", "iarity")])
+        self.enter(mock.patch("doc2md.ocr.available", return_value=True))
+        self.enter(mock.patch("doc2md.ocr.read_images", lambda paths, *_: {path: next(readings) for path in paths}))
+        source = fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo(), fixtures.gradient_photo((700, 500)))
+        self.assertIn("an attention-based familiarity", self.convert(source)[1])
+
+    def test_numbered_chapters_survive(self):
+        _, markdown = self.convert(fixtures.chapters_pdf(self.tmp / "chapters.pdf"))
+        for number in range(1, 5):
+            self.assertIn(f"<!-- page {number} -->\n\n# Chapter {number}\n", markdown)
+
+    def test_losing_the_structure_of_a_pdf_is_reported(self):
+        self.enter(mock.patch("pdf_inspector.extract_pages_markdown", side_effect=RuntimeError("no parser")))
+        result, markdown = self.convert(fixtures.report_pdf(self.tmp / "report.pdf"))
+        self.assertIn("no parser", result.warnings[0])
+        self.assertIn("Section D", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+
+    def test_a_link_that_begins_another_is_kept(self):
+        source = fixtures.linked_words_pdf(
+            self.tmp / "links.pdf", {"pricing": "https://example.com/pricing", "homepage": "https://example.com"}
+        )
+        _, markdown = self.convert(source)
+        self.assertIn("(https://example.com/pricing)", markdown)
+        self.assertIn("(https://example.com)", markdown)
+
+    def test_running_heads_go_from_rotated_pages(self):
+        for angle in (90, 270):
+            _, markdown = self.convert(fixtures.rotated_pdf(self.tmp / f"turned{angle}.pdf", angle))
+            self.assertNotIn("ANNUAL REVIEW", markdown)
+            self.assertEqual(markdown.count("Opening line"), 3)
+
+    def test_link_annotations_become_links(self):
+        _, markdown = self.convert(fixtures.linked_pdf(self.tmp / "links.pdf"))
+        self.assertIn("[Schedule a consultation today](https://example.com/book)", markdown)
+
+    def test_a_broken_pdf_fails_plainly(self):
+        source = self.tmp / "broken.pdf"
+        source.write_bytes(b"not a pdf")
+        with self.assertRaises(ConversionError):
+            self.convert(source)
+        self.assertFalse((self.tmp / "out").exists())
+
+
+class DrawnDiagram(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.source = fixtures.drawn_diagram_pdf(self.tmp / "map.pdf")
+
+    def test_the_description_replaces_the_scrambled_text_and_keeps_links(self):
+        _, markdown = self.convert(self.source)
+        self.assertIn("<!-- diagram described by gemini-test -->\n\n## Flow", markdown)
+        self.assertIn("https://example.com/mission", markdown)
+        self.assertNotIn("Theatre", markdown)
+
+    def test_without_a_description_the_text_and_the_image_stay(self):
+        result, markdown = self.convert(self.source, use_vision=False)
+        self.assertIn("Theatre", markdown)
+        self.assertIn("](images/page1-", markdown)
+        self.assertEqual(result.diagrams_undescribed, 1)
+
+
+class OtherFormats(Isolated):
+    def test_a_docx_image_stays_between_its_paragraphs(self):
+        self.ocr_returns(column("INVOICE 4250"))
+        _, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("INVOICE 4250")))
+        positions = [markdown.index(part) for part in ("Before the picture", "](images/", "> INVOICE 4250", "After the picture")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn("data:image", markdown)
+
+    def test_a_logo_leaves_no_trace(self):
+        result, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.small_logo()))
+        self.assertNotIn("![", markdown)
+        self.assertEqual(result.images, 0)
+        self.assertFalse((Path(result.markdown).parent / "images").exists())
+
+    def test_flat_art_stays_only_if_it_says_something(self):
+        source = fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box"))
+        self.ocr_returns(column("box"))
+        self.assertIn("> box", self.convert(source)[1])
+        self.ocr_returns([])
+        self.assertNotIn("![", self.convert(source)[1])
+
+    def test_flat_art_is_kept_when_ocr_fails(self):
+        self.enter(mock.patch("doc2md.ocr.available", return_value=True))
+        self.enter(mock.patch("doc2md.ocr.read_images", return_value={}))
+        result, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box")))
+        self.assertIn("![", markdown)
+        self.assertEqual(result.warnings, ["Could not read text in 1 image"])
+
+    def test_image_names_may_hold_spaces_and_brackets(self):
+        self.ocr_returns(column("words"))
+        self.save("my chart (1).png", fixtures.text_image("INVOICE"))
+        result, markdown = self.convert(fixtures.html(self.tmp / "page.html", '<img src="my chart (1).png" title="t">'))
+        self.assertEqual((result.images, result.warnings), (1, []))
+        self.assertIn("](images/image-", markdown)
+
+    def test_images_that_cannot_be_opened_are_named(self):
+        body = '<p>Text</p><img alt="Sketch" src="data:image/svg+xml;base64,PHN2Zy8+"><img src="gone.png">'
+        result, markdown = self.convert(fixtures.html(self.tmp / "page.html", body))
+        self.assertEqual(result.warnings, ["Could not open 2 images: Sketch, gone.png"])
+        self.assertIn("<!-- doc2md: Could not open 2 images: Sketch, gone.png -->", markdown)
+
+    def test_images_with_the_same_name_are_told_apart_or_reported(self):
+        self.ocr_returns(column("words"))
+        images = {"ch1/fig.png": fixtures.text_image("ONE"), "ch2/fig.png": fixtures.text_image("TWO")}
+        by_folder = {f"ch{n}.xhtml": f'<img src="ch{n}/fig.png">' for n in (1, 2)}
+        result, _ = self.convert(fixtures.epub(self.tmp / "clear.epub", by_folder, images))
+        self.assertEqual((result.images, result.warnings), (2, []))
+        ambiguous = {f"ch{n}/page.xhtml": '<img src="fig.png">' for n in (1, 2)}
+        result, _ = self.convert(fixtures.epub(self.tmp / "unclear.epub", ambiguous, images))
+        self.assertEqual((result.images, result.warnings), (0, ["Could not open 2 images: fig.png"]))
+
+    def test_hyphens_in_typed_text_are_untouched(self):
+        content = "Section Alpha-\nIntroduction\n\nfoo- bar"
+        (self.tmp / "notes.txt").write_text(content)
+        self.assertEqual(self.convert(self.tmp / "notes.txt")[1], content + "\n")
+
+    def test_html_images_come_from_data_or_the_same_folder_only(self):
+        self.ocr_returns(column("words"))
+        site = self.tmp / "site"
+        site.mkdir()
+        self.save("secret.png", fixtures.flowchart())
+        self.save("site/local.png", fixtures.flowchart())
+        embedded = fixtures.data_uri(fixtures.text_image("INVOICE"))
+        source = fixtures.html(
+            site / "page.html",
+            f'<h1>Hi</h1><img src="{embedded}"><img src="local.png"><img src="../secret.png"><img src="https://x.org/a.png">',
+        )
+        result, markdown = self.convert(source)
+        self.assertEqual(result.images, 2)
+        self.assertIn("(../secret.png)", markdown)
+        self.assertIn("(https://x.org/a.png)", markdown)
+
+    def test_email(self):
+        self.ocr_returns(column("TOTAL 777"))
+        _, markdown = self.convert(fixtures.email(self.tmp / "message.eml", fixtures.text_image("TOTAL 777")))
+        for part in ("# Quarterly numbers", "**From:** ana@example.com", "**Attachments:** notes.txt", "**1200**"):
+            self.assertIn(part, markdown)
+        self.assertEqual(markdown.count("](images/"), 1)
+        self.assertLess(markdown.index("> TOTAL 777"), markdown.index("Regards"))
+
+    def test_a_zipped_email_keeps_its_subject(self):
+        self.ocr_returns(column("TOTAL 777"))
+        fixtures.email(self.tmp / "message.eml", fixtures.text_image("TOTAL 777"))
+        with zipfile.ZipFile(self.tmp / "mail.zip", "w") as archive:
+            archive.write(self.tmp / "message.eml", "message.eml")
+        self.assertIn("# message.eml\n\n# Quarterly numbers", self.convert(self.tmp / "mail.zip")[1])
+
+    def test_a_broken_inline_picture_is_counted_once(self):
+        source = self.tmp / "message.eml"
+        fixtures.email(source, fixtures.text_image("TOTAL"))
+        content = source.read_bytes()
+        source.write_bytes(re.sub(rb"iVBOR[A-Za-z0-9+/=\n]+", b"AAAA\n", content))
+        self.assertEqual(self.convert(source)[0].warnings, ["Could not open 1 image: cid:chart"])
+
+    def test_the_same_picture_attached_twice_appears_once(self):
+        self.ocr_returns(column("TOTAL 777"))
+        source = fixtures.email(self.tmp / "message.eml", fixtures.text_image("TOTAL 777"))
+        message = BytesParser(policy=policy.default).parsebytes(source.read_bytes())
+        for name in ("one.png", "two.png"):
+            message.add_attachment(fixtures.png(fixtures.text_image("AGAIN")), "image", "png", filename=name)
+        source.write_bytes(message.as_bytes())
+        self.assertEqual(self.convert(source)[1].count("](images/"), 2)
+
+    def test_a_picture_kept_in_one_file_survives_being_decoration_in_another(self):
+        self.ocr_returns([])
+        fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box"))
+        self.save("banner.png", fixtures.text_image("box"))
+        with zipfile.ZipFile(self.tmp / "both.zip", "w") as archive:
+            archive.write(self.tmp / "banner.png", "banner.png")
+            archive.write(self.tmp / "notes.docx", "notes.docx")
+        result, _ = self.convert(self.tmp / "both.zip")
+        self.assertEqual(len(list((Path(result.markdown).parent / "images").iterdir())), 1)
+
+    def test_a_screenshot_reads_as_a_page(self):
+        self.ocr_returns(column("first line", "second line"))
+        _, markdown = self.convert(self.save("My shot.png", fixtures.text_image("x")))
+        self.assertRegex(markdown, r"^# My shot\n\n!\[My shot\]\(images/image-\w+\.png\)\n\nfirst line second line\n$")
+
+    def test_a_photo_is_read_but_never_sent(self):
+        self.ocr_returns(LABELS)
+        _, markdown = self.convert(self.save("street.png", fixtures.gradient_photo()))
+        self.assertIn("Middle", markdown)
+        self.gemini.assert_not_called()
+
+    def test_a_zip_reads_every_file_inside_and_names_what_it_could_not(self):
+        fixtures.report_pdf(self.tmp / "report.pdf")
+        source = self.tmp / "pack.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.write(self.tmp / "report.pdf", "papers/report.pdf")
+            for name in ("a.txt", "b.txt", "c.txt"):
+                archive.writestr(name, "same words")
+            archive.writestr("data.bin", "junk")
+            archive.writestr("broken.pdf", "junk")
+        result, markdown = self.convert(source)
+        self.assertIn("# papers/report.pdf\n\n<!-- page 1 -->\n\n# Section A", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+        self.assertEqual(markdown.count("same words"), 3)
+        self.assertEqual([warning.split(":")[0] for warning in result.warnings], ["data.bin", "broken.pdf"])
+
+    def test_text_formats(self):
+        for name, content, expected in (("a.csv", "region,units\nNorth,12\n", "| North | 12 |"), ("b.txt", "plain", "plain")):
+            (self.tmp / name).write_text(content)
+            self.assertIn(expected, self.convert(self.tmp / name)[1])
+
+    def test_unknown_formats_are_refused(self):
+        (self.tmp / "data.bin").write_bytes(b"\x00\x01")
+        with self.assertRaises(ConversionError):
+            self.convert(self.tmp / "data.bin")
+
+
+class Destinations(Isolated):
+    def write(self, name, content="text"):
+        path = self.tmp / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def test_each_document_owns_a_folder(self):
+        sources = [self.write(name) for name in ("a/report.txt", "a/report.md", "b/report.txt")]
+        outputs = [Path(self.convert(source)[0].markdown).relative_to(self.tmp / "out") for source in sources]
+        self.assertEqual(list(map(str, outputs)), ["report/report.md", "report-md/report.md", "report-txt/report.md"])
+
+    def test_converting_again_overwrites_in_place(self):
+        source = self.write("report.txt", "old")
+        first, _ = self.convert(source)
+        source.write_text("new")
+        second, markdown = self.convert(source)
+        self.assertEqual((first.markdown, markdown), (second.markdown, "new\n"))
+
+    def test_an_md_output_keeps_its_images_beside_it(self):
+        self.ocr_returns([])
+        output = self.tmp / "My notes.md"
+        _, markdown = self.convert(self.save("shot.png", fixtures.flowchart()), output=output)
+        self.assertIn("](My%20notes_images/", markdown)
+        self.assertTrue((self.tmp / "My notes_images").is_dir())
+        self.assertTrue((self.tmp / "My notes_report.json").is_file())
+
+    def test_the_source_is_never_overwritten(self):
+        source = self.write("notes.md", "original")
+        with self.assertRaises(ConversionError):
+            self.convert(source, output=source)
+        self.assertEqual(source.read_text(), "original")
+
+    def test_the_report_records_the_result(self):
+        result, _ = self.convert(self.write("notes.txt"))
+        report = json.loads((Path(result.markdown).parent / "report.json").read_text())
+        self.assertEqual(report["markdown"], result.markdown)
