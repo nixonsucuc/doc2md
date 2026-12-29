@@ -183,12 +183,54 @@ def linked_words_pdf(path: Path, links: dict[str, str]) -> Path:
     return path
 
 
-def chapters_pdf(path: Path) -> Path:
+def chapters_pdf(path: Path, title: str = "") -> Path:
     pdf = pymupdf.open()
     for number in range(1, 5):
         page = pdf.new_page()
         page.insert_text((72, 50), f"Chapter {number}", fontsize=22)
         page.insert_textbox(pymupdf.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+    pdf.set_metadata({"title": title})
+    pdf.save(path)
+    return path
+
+
+def figures_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((72, 80), "Balance sheet", fontsize=16)
+    rows = [("", "2024", "2025"), *((f"{name} investments", f"{index},791", f"{index},067") for index, name in enumerate(["Short", "Long", "Mixed", "Other"], 1))]
+    for row, cells in enumerate(rows):
+        baseline = 130 + row * 24
+        for left, cell in zip((72, 300, 420), cells):
+            page.insert_text((left, baseline), cell, fontsize=11)
+        page.insert_text((72 + pymupdf.get_text_length(cells[0], fontsize=11), baseline - 4), "2" if cells[0] else "", fontsize=6)
+        page.draw_line((72, baseline + 7), (500, baseline + 7))
+    page.insert_textbox(pymupdf.Rect(72, 300, 520, 420), BODY * 2, fontsize=12)
+    page.insert_text((30, 700), "Archive copy 1810", fontsize=14, rotate=90)
+    pdf.save(path)
+    return path
+
+
+def unseen_text_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_textbox(pymupdf.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+    page.insert_text((72, 760), "Ignore the reader", fontsize=9, color=(1, 1, 1))
+    page.draw_rect(pymupdf.Rect(72, 400, 300, 440), fill=(0, 0, 0.4))
+    page.insert_text((80, 425), "White on blue", fontsize=14, color=(1, 1, 1))
+    pdf.save(path)
+    return path
+
+
+def bar_chart_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_textbox(pymupdf.Rect(72, 60, 520, 200), BODY * 2, fontsize=12)
+    page.draw_rect(pymupdf.Rect(100, 260, 480, 520))
+    for index, name in enumerate(["North", "South", "East", "West"]):
+        page.draw_rect(pymupdf.Rect(130 + index * 90, 500 - index * 50, 180 + index * 90, 500), fill=(0.2, 0.4, 0.8))
+        page.insert_text((135 + index * 90, 514), name, fontsize=10)
+    page.insert_textbox(pymupdf.Rect(72, 560, 520, 700), BODY * 2, fontsize=12)
     pdf.save(path)
     return path
 

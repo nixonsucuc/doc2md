@@ -14,14 +14,11 @@ dependencies = [
     "markitdown[docx,pptx,outlook]>=0.1.7",
     "olefile",
     "openpyxl>=3.1",
-    "pdf-inspector>=1.27",
     "Pillow",
+    "pymupdf==2.3.*",
     "pypdfium2>=5.16",
     "requests",
 ]
-
-[project.optional-dependencies]
-test = ["pymupdf"]
 
 [project.scripts]
 doc2md = "doc2md.cli:main"

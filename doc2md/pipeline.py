@@ -166,6 +166,8 @@ def classify_figures(document: Document) -> None:
             pixels = classify.measure(figure.path)
             figure.edge_density = pixels.edges
             figure.kind = classify.classify(pixels)
+            if figure.is_read and figure.kind is Kind.DECORATION:
+                figure.kind = Kind.TEXT
             if figure is page.facsimile and figure.kind is not Kind.PHOTO:
                 figure.kind = Kind.TEXT
 
@@ -173,8 +175,10 @@ def classify_figures(document: Document) -> None:
 def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPreparing) -> None:
     readable = [
         figure for page in document.pages for figure in page.all_figures
-        if figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
-        or (figure is page.facsimile and figure.kind is Kind.PHOTO)
+        if not figure.is_read and (
+            figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
+            or (figure is page.facsimile and figure.kind is Kind.PHOTO)
+        )
     ]
     if not readable:
         return
@@ -190,7 +194,7 @@ def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPre
     failed = 0
     for figure in readable:
         was_read = figure.path in readings
-        figure.reading = readings.get(figure.path, [])
+        figure.reading = readings.get(figure.path) or figure.reading
         if figure.kind is Kind.FLAT_ART:
             figure.kind = Kind.DECORATION if was_read and not figure.reading else Kind.TEXT
         failed += not was_read and figure.kind is not Kind.SCAN

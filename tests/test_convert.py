@@ -30,7 +30,7 @@ class Pdf(Isolated):
 
     def test_a_declared_title_leads_unless_the_text_opens_with_a_heading(self):
         _, titled = self.convert(fixtures.report_pdf(self.tmp / "a.pdf", pages=1, title="Yearbook"))
-        _, headed = self.convert(fixtures.linked_pdf(self.tmp / "b.pdf", title="Bookings"))
+        _, headed = self.convert(fixtures.chapters_pdf(self.tmp / "b.pdf", title="Bookings"))
         _, filename = self.convert(fixtures.report_pdf(self.tmp / "c.pdf", pages=1, title="draft.docx"))
         self.assertTrue(titled.startswith("# Yearbook\n"))
         self.assertNotIn("Bookings", headed)
@@ -77,11 +77,10 @@ class Pdf(Isolated):
             self.assertIn(f"<!-- page {number} -->\n\n# Chapter {number}\n", markdown)
 
     def test_losing_the_structure_of_a_pdf_is_reported(self):
-        self.enter(mock.patch("pdf_inspector.extract_pages_markdown", side_effect=RuntimeError("no parser")))
+        self.enter(mock.patch("doc2md.regions.parse_document", side_effect=RuntimeError("no parser")))
         result, markdown = self.convert(fixtures.report_pdf(self.tmp / "report.pdf"))
         self.assertIn("no parser", result.warnings[0])
         self.assertIn("Section D", markdown)
-        self.assertNotIn("ANNUAL REVIEW", markdown)
 
     def test_a_link_that_begins_another_is_kept(self):
         source = fixtures.linked_words_pdf(

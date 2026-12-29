@@ -44,10 +44,31 @@ Lines inside a recognised table do not count as labels, so a table is never sent
 |---|---|---|
 | `DIAGRAM_MIN_DRAWINGS` | 20 | Vector roadmap 49 drawings; ordinary brochures 13 and 5. |
 | `DIAGRAM_MIN_LINES` | 8 | Fewer lines cannot be scrambled. |
-| `DIAGRAM_MAX_LINE_LENGTH` | 20.0 | Roadmap 12.8 characters a line; brochures 28.7 and 43.5. A line is built from characters at their font size, not from PDFium's own text boxes: those split at every font change and measured ordinary pages of papers at 13 to 20. |
+| `DIAGRAM_MAX_LINE_LENGTH` | 20.0 | Roadmap 12.8 characters a line; brochures 28.7 and 43.5. Lines inside a table do not count: ruled financial tables measured below 20 on 14 of 66 pages of one report. |
 | `DIAGRAM_MAX_IMAGES` | 2 | Brochures hold 6 to 8. |
-| `ANCHOR_MAX_LENGTH` | 80 | Longer text under a link is the paragraph, not its label. |
-| `ANCHOR_MAX_STRAY_LETTERS` | 1 | Scrambled anchors are full of single letters. |
+
+## Reading a PDF page (`pdf.py`, `regions.py`, `words.py`, `tables.py`)
+
+PyMuPDF's layout model finds the regions, their order and the grid of each table. doc2md builds the text itself, from letters, and gives every word to exactly one region. PyMuPDF's own writer crops text by region: on RFC 9110 it repeated a sentence several times where regions overlap, dropped lines outside any region, and split words at column edges (`BL|EU`).
+
+Measured on 23 public PDFs, 965 pages (29 December 2026, PyMuPDF 2.3, pypdfium2 5.16.1).
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `SCAN_MIN_COVER` | 0.5 | Share of the page under images when nothing is typed on it. Scans fill the page. |
+| `GARBLED_MIN_SHARE` | 0.1 | Share of letters the font cannot name. A broken paper had 71% on a typical page; the other 22 files had none that high. |
+| `HIDDEN_MIN_WHITENESS` | 0.95 | Print-shop notes in a government report are pure white. |
+| `HIDDEN_MAX_CONTRAST` | 8 | Grey levels between the lightest and darkest point behind white text. White text on a coloured band is visible and stays. |
+| `WORD_GAP` | 0.15 | Space between letters, in letter sizes, that ends a word. |
+| `SAME_BASELINE` | 0.3 | Pieces on one line, in letter sizes. |
+| `RAISED_MIN_LIFT` | 0.2 | Footnote marks sit about a third of a letter higher. |
+| `RAISED_MAX_LIFT` | 0.55 | Lines of text are at least a full letter apart. |
+| `RAISED_MAX_SIZE` | 0.75 | Marks are about 0.6 to 0.7 of the text beside them. |
+| `BOUNDARY_TOLERANCE` | 1.0 | Points a word may cross a column edge before the edge counts as cutting it. |
+| `TIGHT_GAP` | 0.24 | In `2.3 · 10¹⁹` the gaps are about 0.2. A column edge there is a mistake. |
+| `PHRASE_GAP` | 0.6 | Words closer than this are one phrase. |
+
+**Second reading.** PDFium reads the same page independently, and any number found by only one of them puts the page in a warning. Of 965 pages it flagged 6. It cannot catch a number that both read the same way but the table model puts in the wrong cell.
 
 ## Rendering scans (`pdf.py`)
 

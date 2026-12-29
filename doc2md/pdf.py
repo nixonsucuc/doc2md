@@ -1,22 +1,17 @@
-import ctypes
 import hashlib
-import io
-import logging
-import math
 import re
 import statistics
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
 
-import pypdfium2 as pdfium
-import pypdfium2.raw as raw
-from PIL import Image
+import pymupdf
 
+from . import regions
 from .images import ImageFolder
-from .model import Document, Figure, Kind, Line, Link, Page, Unit
-
-logging.getLogger("pypdfium2").setLevel(logging.ERROR)
+from .model import Document, Figure, Kind, Link, Page, Unit, numbered
+from .regions import Region, Role
+from .second_reading import SecondReader
 
 RENDER_DPI = 200
 RENDER_MAX_LONG_SIDE = 2600
@@ -27,18 +22,12 @@ DIAGRAM_MIN_LINES = 8
 DIAGRAM_MAX_LINE_LENGTH = 20.0
 DIAGRAM_MAX_IMAGES = 2
 
-PAGE_GRID = 1_000_000
-NESTING = 5
-PDFIUM_HYPHEN = "\x02"
+SCAN_MIN_COVER = 0.5
+GARBLED_MIN_SHARE = 0.1
+UNKNOWN_CHARACTER = "\N{REPLACEMENT CHARACTER}"
 
-ANCHOR_MAX_LENGTH = 80
-ANCHOR_MAX_STRAY_LETTERS = 1
-
-MARKED_TEXT = {
-    raw.FPDF_ANNOT_HIGHLIGHT: "Highlighted", raw.FPDF_ANNOT_UNDERLINE: "Underlined",
-    raw.FPDF_ANNOT_SQUIGGLY: "Underlined", raw.FPDF_ANNOT_STRIKEOUT: "Crossed out",
-}
-WRITTEN_NOTES = {raw.FPDF_ANNOT_TEXT, raw.FPDF_ANNOT_FREETEXT}
+MARKED_TEXT = {"Highlight": "Highlighted", "Underline": "Underlined", "Squiggly": "Underlined", "StrikeOut": "Crossed out"}
+WRITTEN_NOTES = {"Text", "FreeText"}
 DEFAULT_TITLES = {"untitled", "document", "microsoft word document", "pdf document"}
 FILENAME_TITLE = re.compile(r".*\.(pdf|docx?|indd|ai|qxd)|[\d\s.\-_]+", re.IGNORECASE)
 
@@ -47,231 +36,156 @@ class UnreadablePdf(Exception):
     pass
 
 
-class Box(NamedTuple):
-    left: float
-    bottom: float
-    right: float
-    top: float
-
-    def around(self, other: "Box") -> "Box":
-        return Box(
-            min(self.left, other.left), min(self.bottom, other.bottom),
-            max(self.right, other.right), max(self.top, other.top),
-        )
-
-
 @dataclass
-class Run:
-    text: str
-    area: Box
-    last: Box
-    upright: bool
+class Findings:
+    garbled: list[int] = field(default_factory=list)
+    hidden: list[int] = field(default_factory=list)
+    doubtful: list[int] = field(default_factory=list)
 
-    def continues_with(self, box: Box, upright: bool) -> bool:
-        across = min(self.last.right, box.right) - max(self.last.left, box.left)
-        up = min(self.last.top, box.top) - max(self.last.bottom, box.bottom)
-        along, beside = (across, up) if upright else (up, across)
-        size = box.top - box.bottom if upright else box.right - box.left
-        return upright == self.upright and beside > 0 and along > -size
-
-    def extend(self, character: str, box: Box) -> None:
-        self.text += character
-        self.last = box
-        self.area = self.area.around(box)
+    def warnings(self) -> Iterator[str]:
+        if self.garbled:
+            yield f"Read {numbered('page', self.garbled)} as a scan because the embedded text was unreadable"
+        if self.hidden:
+            yield f"Left out text that cannot be seen on {numbered('page', self.hidden)}"
+        if self.doubtful:
+            yield (
+                f"Two readings of {numbered('page', self.doubtful)} disagree. "
+                "Check figures from there against the original"
+            )
 
 
 def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool = False) -> Document:
     try:
-        pdf = pdfium.PdfDocument(path)
-    except pdfium.PdfiumError as error:
-        if error.err_code == raw.FPDF_ERR_PASSWORD:
-            raise UnreadablePdf("it is password-protected. Save an unlocked copy and try again.") from error
+        pdf = pymupdf.open(path, filetype="pdf")
+    except pymupdf.FileDataError as error:
         raise UnreadablePdf("it is not a valid PDF. Check that it opens in another app.") from error
     with pdf:
-        pdf.init_forms()
+        if pdf.needs_pass:
+            raise UnreadablePdf("it is password-protected. Save an unlocked copy and try again.")
         document = Document(pages=[], title=declared_title(pdf))
-        seen: set[bytes] = set()
+        margins = [(read_links(sheet), read_notes(sheet)) for sheet in pdf]
+        unseen = [regions.erase_unseen_text(sheet) for sheet in pdf]
+        findings = Findings()
         try:
-            extracted = extract_markdown(path, len(pdf))
+            layouts = regions.read(pdf)
         except Exception as error:
             document.warnings.append(f"Only plain text was read, without headings or tables: {error}")
-            extracted = extract_plain_text(pdf)
-        for number, (sheet, (text, ocr_reason)) in enumerate(zip(pdf, extracted), 1):
-            typed = sheet.get_textpage()
-            page = Page(
-                text=text, links=read_links(pdf, sheet, typed), lines=read_lines(sheet, typed),
-                reader_notes=read_notes(sheet, typed), unit=Unit.PAGE,
-            )
-            if ocr_reason or as_scan:
-                page.facsimile = render(sheet, number, scans, Kind.SCAN)
-            elif is_drawn_as_diagram(sheet, page.lines):
-                page.facsimile = render(sheet, number, images, Kind.DIAGRAM)
-            else:
-                page.figures = embedded_images(sheet, number, images, seen)
-            if ocr_reason == "suspected_garbled_text":
-                document.warnings.append(f"Read page {number} as a scan because its embedded text was unreadable")
-            document.pages.append(page)
+            layouts = [[Region(Role.BODY, sheet.rect, sheet.get_text())] for sheet in pdf]
+        seen: set[bytes] = set()
+        with SecondReader(path) as second_reader:
+            for sheet, layout, (links, notes) in zip(pdf, layouts, margins):
+                number = sheet.number + 1
+                page = Page(links=links, reader_notes=notes, unit=Unit.PAGE)
+                document.pages.append(page)
+                garbled = is_garbled(layout)
+                if garbled and not as_scan:
+                    findings.garbled.append(number)
+                if as_scan or garbled or is_scanned(sheet, layout):
+                    page.facsimile = render(sheet, sheet.rect, scans, Kind.SCAN)
+                    continue
+                if unseen[sheet.number]:
+                    findings.hidden.append(number)
+                if is_drawn_as_diagram(sheet, layout):
+                    page.facsimile = render(sheet, sheet.rect, images, Kind.DIAGRAM)
+                compose(page, sheet, layout, images, seen)
+                if second_reader.disputed(sheet.number, layout, unseen[sheet.number]):
+                    findings.doubtful.append(number)
+        document.warnings += findings.warnings()
     return document
 
 
-def extract_markdown(path: Path, page_count: int) -> list[tuple[str, str]]:
-    import pdf_inspector
-
-    by_index = {page.page: page for page in pdf_inspector.extract_pages_markdown(str(path)).pages}
-    return [
-        (page.markdown or "", (page.ocr_reason or "scanned") if page.needs_ocr else "")
-        for page in (by_index[index] for index in range(page_count))
-    ]
-
-
-def extract_plain_text(pdf: pdfium.PdfDocument) -> list[tuple[str, str]]:
-    texts = [
-        sheet.get_textpage().get_text_bounded().replace("\r\n", "\n").replace(PDFIUM_HYPHEN, "-")
-        for sheet in pdf
-    ]
-    return [(text, "" if text.strip() else "scanned") for text in texts]
-
-
-def read_lines(sheet: pdfium.PdfPage, typed: pdfium.PdfTextPage) -> list[Line]:
-    runs: list[Run] = []
-    for index in range(typed.count_chars()):
-        character = chr(raw.FPDFText_GetUnicode(typed, index)).replace(PDFIUM_HYPHEN, "-")
-        if character.isspace():
-            if runs:
-                runs[-1].text += " "
-            continue
-        box = Box(*typed.get_charbox(index, loose=True))
-        upright = abs(math.sin(raw.FPDFText_GetCharAngle(typed, index))) < 0.5
-        if runs and runs[-1].continues_with(box, upright):
-            runs[-1].extend(character, box)
+def compose(page: Page, sheet: pymupdf.Page, layout: list[Region], images: ImageFolder, seen: set[bytes]) -> None:
+    body = []
+    for region in layout:
+        if region.role is Role.HEADER:
+            page.header.append(region.text)
+        elif region.role is Role.FOOTER:
+            page.footer.append(region.text)
+        elif region.role is Role.PICTURE and not page.facsimile:
+            figure = cut_out(sheet, region, images, seen)
+            if figure:
+                page.figures.append(figure)
+                body.append(figure.markdown)
         else:
-            runs.append(Run(character, box, box, upright))
-    return [placed(sheet, " ".join(run.text.split()), run.area) for run in runs]
+            body.append(region.text)
+    page.text = "\n\n".join(filter(None, body))
 
 
-def placed(sheet: pdfium.PdfPage, text: str, area: Box) -> Line:
-    (x0, y0), (x1, y1) = on_page(sheet, area.left, area.bottom), on_page(sheet, area.right, area.top)
-    return Line(text, min(x0, x1), 1 - max(y0, y1), abs(x1 - x0), abs(y1 - y0))
+def is_garbled(layout: list[Region]) -> bool:
+    text = "".join("".join(region.text.split()) for region in layout)
+    return bool(text) and text.count(UNKNOWN_CHARACTER) / len(text) >= GARBLED_MIN_SHARE
 
 
-def on_page(sheet: pdfium.PdfPage, x: float, y: float) -> tuple[float, float]:
-    across, down = ctypes.c_int(), ctypes.c_int()
-    raw.FPDF_PageToDevice(sheet, 0, 0, PAGE_GRID, PAGE_GRID, 0, x, y, ctypes.byref(across), ctypes.byref(down))
-    return across.value / PAGE_GRID, down.value / PAGE_GRID
+def is_scanned(sheet: pymupdf.Page, layout: list[Region]) -> bool:
+    if any(region.role in (Role.BODY, Role.TABLE) and region.text for region in layout):
+        return False
+    pictured = sum(abs(pymupdf.Rect(image["bbox"]) & sheet.rect) for image in sheet.get_image_info())
+    if pictured:
+        return pictured / abs(sheet.rect) >= SCAN_MIN_COVER
+    return not any(region.text for region in layout) and bool(sheet.get_cdrawings())
 
 
-def text_in(typed: pdfium.PdfTextPage, area: Box) -> str:
-    return " ".join(typed.get_text_bounded(*area).replace(PDFIUM_HYPHEN, "-").split())
+def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
+    lengths = [len(line.text) for region in layout if region.role is not Role.TABLE for line in region.lines]
+    return (
+        len(lengths) >= DIAGRAM_MIN_LINES
+        and statistics.mean(lengths) <= DIAGRAM_MAX_LINE_LENGTH
+        and len(sheet.get_images()) <= DIAGRAM_MAX_IMAGES
+        and len(sheet.get_cdrawings()) >= DIAGRAM_MIN_DRAWINGS
+    )
 
 
-def render(sheet: pdfium.PdfPage, number: int, folder: ImageFolder, kind: Kind) -> Figure:
-    scale = min(RENDER_DPI / 72, RENDER_MAX_LONG_SIDE / max(sheet.get_size()))
-    picture = io.BytesIO()
-    sheet.render(scale=scale).to_pil().convert("RGB").save(picture, "JPEG", quality=RENDER_QUALITY)
-    figure = folder.add(picture.getvalue(), f"page{number}")
+def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[bytes]) -> Figure | None:
+    holds_images = any(region.area.intersects(image["bbox"]) for image in sheet.get_image_info())
+    data = picture(sheet, region.area, "jpeg" if holds_images else "png")
+    fingerprint = hashlib.sha256(data).digest()
+    if fingerprint in seen:
+        return None
+    seen.add(fingerprint)
+    figure = folder.add(data, f"page{sheet.number + 1}")
+    figure.reading = list(region.lines)
+    figure.is_read = bool(region.lines) and not holds_images
+    return figure
+
+
+def render(sheet: pymupdf.Page, area: pymupdf.Rect, folder: ImageFolder, kind: Kind) -> Figure:
+    figure = folder.add(picture(sheet, area, "jpeg"), f"page{sheet.number + 1}")
     figure.kind = kind
     return figure
 
 
-def is_drawn_as_diagram(sheet: pdfium.PdfPage, lines: list[Line]) -> bool:
-    kinds = [item.type for item in sheet.get_objects(max_depth=NESTING)]
-    return (
-        kinds.count(raw.FPDF_PAGEOBJ_IMAGE) <= DIAGRAM_MAX_IMAGES
-        and kinds.count(raw.FPDF_PAGEOBJ_PATH) >= DIAGRAM_MIN_DRAWINGS
-        and len(lines) >= DIAGRAM_MIN_LINES
-        and statistics.mean(len(line.text) for line in lines) <= DIAGRAM_MAX_LINE_LENGTH
-    )
+def picture(sheet: pymupdf.Page, area: pymupdf.Rect, form: str) -> bytes:
+    scale = min(RENDER_DPI / 72, RENDER_MAX_LONG_SIDE / max(area.width, area.height))
+    return sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=area).tobytes(form, jpg_quality=RENDER_QUALITY)
 
 
-def embedded_images(sheet: pdfium.PdfPage, number: int, folder: ImageFolder, seen: set[bytes]) -> list[Figure]:
-    figures = []
-    for item in sheet.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=NESTING):
-        data = picture_file(item)
-        fingerprint = hashlib.sha256(data).digest()
-        if data and fingerprint in seen:
-            continue
-        seen.add(fingerprint)
-        figure = folder.add(data, f"page{number}")
-        if figure:
-            figures.append(figure)
-        else:
-            folder.unread.append(f"page {number}")
-    return figures
+def read_links(sheet: pymupdf.Page) -> list[Link]:
+    urls = [(annotation.get("uri") or "").strip() for annotation in sheet.get_links()]
+    return [Link("", url) for url in dict.fromkeys(filter(None, urls))]
 
 
-def picture_file(item: pdfium.PdfImage) -> bytes:
-    original, picture = io.BytesIO(), io.BytesIO()
-    try:
-        item.extract(original)
-        with Image.open(original) as image:
-            if image.format != "TIFF":
-                return original.getvalue()
-            image.convert("RGB").save(picture, "PNG")
-    except (pdfium.PdfiumError, OSError, ValueError, Image.DecompressionBombError):
-        return b""
-    return picture.getvalue()
-
-
-def read_links(pdf: pdfium.PdfDocument, sheet: pdfium.PdfPage, typed: pdfium.PdfTextPage) -> list[Link]:
-    links: dict[str, Link] = {}
-    position, link, area = ctypes.c_int(0), raw.FPDF_LINK(), raw.FS_RECTF()
-    while raw.FPDFLink_Enumerate(sheet, ctypes.byref(position), ctypes.byref(link)):
-        url = address(pdf, link)
-        if url and url not in links and raw.FPDFLink_GetAnnotRect(link, ctypes.byref(area)):
-            inset = (area.top - area.bottom) / 5
-            under_link = text_in(typed, Box(area.left, area.bottom + inset, area.right, area.top - inset))
-            links[url] = Link(under_link if reads_as_anchor(under_link) else "", url)
-    return list(links.values())
-
-
-def address(pdf: pdfium.PdfDocument, link: raw.FPDF_LINK) -> str:
-    action = raw.FPDFLink_GetAction(link)
-    if not action or raw.FPDFAction_GetType(action) != raw.PDFACTION_URI:
-        return ""
-    buffer = ctypes.create_string_buffer(raw.FPDFAction_GetURIPath(pdf, action, None, 0))
-    raw.FPDFAction_GetURIPath(pdf, action, buffer, len(buffer))
-    return buffer.value.decode("utf-8", "replace").strip()
-
-
-def read_notes(sheet: pdfium.PdfPage, typed: pdfium.PdfTextPage) -> list[str]:
+def read_notes(sheet: pymupdf.Page) -> list[str]:
+    words = sheet.get_text("words")
     notes = []
-    for index in range(raw.FPDFPage_GetAnnotCount(sheet)):
-        annotation = raw.FPDFPage_GetAnnot(sheet, index)
-        kind, comment = raw.FPDFAnnot_GetSubtype(annotation), comment_of(annotation)
+    for annotation in sheet.annots() or ():
+        kind = annotation.type[1]
+        comment = " ".join(annotation.info.get("content", "").split())
         if kind in MARKED_TEXT:
-            marked = " ".join(text_in(typed, strip) for strip in strips(annotation)).strip()
+            corners = annotation.vertices or []
+            strips = [pymupdf.Quad(corners[start:start + 4]).rect for start in range(0, len(corners), 4)]
+            marked = " ".join(
+                word[4] for word in words
+                if any(pymupdf.Point((word[0] + word[2]) / 2, (word[1] + word[3]) / 2) in strip for strip in strips)
+            )
             if marked or comment:
                 notes.append(f"- {MARKED_TEXT[kind]}: “{marked}”" + (f" Note: {comment}" if comment else ""))
         elif kind in WRITTEN_NOTES and comment:
             notes.append(f"- Note: {comment}")
-        raw.FPDFPage_CloseAnnot(annotation)
     return notes
 
 
-def comment_of(annotation: raw.FPDF_ANNOTATION) -> str:
-    size = raw.FPDFAnnot_GetStringValue(annotation, b"Contents", None, 0)
-    buffer = ctypes.create_string_buffer(size)
-    raw.FPDFAnnot_GetStringValue(annotation, b"Contents", ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), size)
-    return " ".join(buffer.raw.decode("utf-16-le", "replace").rstrip("\0").split())
-
-
-def strips(annotation: raw.FPDF_ANNOTATION) -> list[Box]:
-    found, quad = [], raw.FS_QUADPOINTSF()
-    for index in range(raw.FPDFAnnot_CountAttachmentPoints(annotation)):
-        if raw.FPDFAnnot_GetAttachmentPoints(annotation, index, ctypes.byref(quad)):
-            across, up = (quad.x1, quad.x2, quad.x3, quad.x4), (quad.y1, quad.y2, quad.y3, quad.y4)
-            inset = (max(up) - min(up)) / 4
-            found.append(Box(min(across), min(up) + inset, max(across), max(up) - inset))
-    return found
-
-
-def reads_as_anchor(text: str) -> bool:
-    stray = [word for word in text.split() if len(word) == 1 and word.lower() not in "ai"]
-    return len(text) <= ANCHOR_MAX_LENGTH and len(stray) <= ANCHOR_MAX_STRAY_LETTERS
-
-
-def declared_title(pdf: pdfium.PdfDocument) -> str:
-    title = pdf.get_metadata_value("Title").strip()
+def declared_title(pdf: pymupdf.Document) -> str:
+    title = ((pdf.metadata or {}).get("title") or "").strip()
     is_real = (
         3 <= len(title) <= 200
         and title.lower() not in DEFAULT_TITLES

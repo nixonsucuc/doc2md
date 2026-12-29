@@ -1,8 +1,7 @@
 import re
-import statistics
 from collections import Counter
 
-from .layout import HEADING_HEIGHT, typical
+from .layout import typical
 from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
@@ -10,12 +9,10 @@ MAX_WIDTH = 0.7
 MIN_PAGES = 3
 
 ROMAN = r"(?=[ivxlc]{2})c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
-NUMBER = rf"\d{{1,4}}|{ROMAN}"
+NUMBER = rf"[1-9]\d{{0,3}}|{ROMAN}"
 EDGE_NUMBER = re.compile(rf"^\W*({NUMBER})\b|\b({NUMBER})\W*$", re.IGNORECASE)
 VARIABLE_PART = re.compile(r"\d+|\b[ivxlcdm]{1,7}\b", re.IGNORECASE)
-BARE_NUMBER = re.compile(NUMBER, re.IGNORECASE)
-WORD = re.compile(r"[^\W_]+")
-TAG = re.compile(r"</?\w+>")
+MARKUP = re.compile(r"</?\w+>|[*_#`]+")
 ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
 
@@ -56,69 +53,51 @@ def in_margin(line: Line) -> bool:
     return not EDGE_BAND < line.bottom < 1 - EDGE_BAND
 
 
-def candidates(page: Page, index: int) -> list[tuple[str, Line]]:
-    if page.facsimile and page.facsimile.lines:
-        lines = page.facsimile.lines
-        measure = typical([line.width for line in lines], [line.text for line in lines])
-        return [
-            (signature(line.text), line) for line in lines
-            if in_margin(line) and line.width < measure * MAX_WIDTH
-        ]
-    if not page.lines:
+def scanned_edges(page: Page) -> list[tuple[str, Line]]:
+    if not page.facsimile or not page.facsimile.lines:
         return []
-
-    body_height = statistics.median_low(line.height for line in page.lines)
-    found = [
-        (signature(line.text), line) for line in page.lines
-        if in_margin(line) and line.height < body_height * HEADING_HEIGHT
-    ]
-    for outermost in (max(page.lines, key=lambda line: line.bottom), min(page.lines, key=lambda line: line.bottom)):
-        if not in_margin(outermost) and BARE_NUMBER.fullmatch(outermost.text):
-            found.append((f"page{numeric(outermost.text) - index}", outermost))
-    return found
+    lines = page.facsimile.lines
+    measure = typical([line.width for line in lines], [line.text for line in lines])
+    return [(line.text, line) for line in lines if in_margin(line) and line.width < measure * MAX_WIDTH]
 
 
-def words_in(*texts: str) -> Counter[str]:
-    return Counter(word for text in texts for word in WORD.findall(TAG.sub("", text.lower())))
+def typed_edges(page: Page) -> list[tuple[str, str]]:
+    return [(plain(text), text) for text in (*page.header, *page.footer)]
 
 
-def without_edges(page: Page, furniture: list[Line]) -> str:
-    body = [line.text for line in page.lines if line not in furniture]
-    surplus = words_in(page.text) - words_in(*body)
-    lines = page.text.strip().splitlines()
-    for edge, half in ((0, [line for line in furniture if line.bottom >= 0.5]),
-                       (-1, [line for line in furniture if line.bottom < 0.5])):
-        removable = words_in(*(line.text for line in half)) & surplus
-        while lines:
-            words = words_in(lines[edge])
-            if lines[edge].strip() and not (words and words <= removable):
-                break
-            removable -= words
-            surplus -= words
-            lines.pop(edge)
-    return "\n".join(lines)
+def plain(markdown: str) -> str:
+    return " ".join(MARKUP.sub("", markdown).split())
+
+
+def keys(text: str, index: int) -> set[str]:
+    number = page_number(text)
+    return {signature(text), f"page{numeric(number) - index}" if number else ""} - {""}
 
 
 def strip_furniture(pages: list[Page]) -> None:
     pages = [page for page in pages if page.unit is Unit.PAGE]
-    edges = [candidates(page, index) for index, page in enumerate(pages)]
-    appearances = Counter(key for found in edges for key in {key for key, _ in found})
-    running = {key for key, count in appearances.items() if key and count >= MIN_PAGES}
-
-    counts = {
+    edges = [[*scanned_edges(page), *typed_edges(page)] for page in pages]
+    appearances = Counter(
+        key for index, found in enumerate(edges) for key in set().union(*(keys(text, index) for text, _ in found))
+    )
+    running = {key for key, count in appearances.items() if count >= MIN_PAGES}
+    printed = {
         key: keep_ascending([
-            next((page_number(line.text) for found_key, line in found if found_key == key), "") for found in edges
+            next((page_number(text) for text, _ in found if key in keys(text, index)), "")
+            for index, found in enumerate(edges)
         ])
         for key in running
     }
 
     numbers = []
     for index, (page, found) in enumerate(zip(pages, edges)):
-        repeated = [line for key, line in found if key in running]
-        page.text = without_edges(page, repeated)
+        repeated = [(keys(text, index) & running, edge) for text, edge in found if keys(text, index) & running]
+        gone = [edge for _, edge in repeated]
+        page.header = [text for text in page.header if text not in gone]
+        page.footer = [text for text in page.footer if text not in gone]
         if page.facsimile:
-            page.facsimile.reading = [item for item in page.facsimile.reading if item not in repeated]
-        numbers.append(next(filter(None, (counts[key][index] for key, _ in found if key in running)), ""))
+            page.facsimile.reading = [item for item in page.facsimile.reading if item not in gone]
+        numbers.append(next((printed[key][index] for found_keys, _ in repeated for key in found_keys if printed[key][index]), ""))
 
     for page, number in zip(pages, keep_ascending(numbers)):
         page.printed_number = number
