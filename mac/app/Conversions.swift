@@ -139,8 +139,10 @@ extension Job {
 enum Engine {
     @concurrent
     static func convert(_ file: URL, approved: Bool, apiKey: String) async throws -> Outcome {
+        let missingPart = Failure(error: "Part of doc2md is missing. Install it again.")
+        guard let launcher = Bundle.main.url(forResource: "doc2md", withExtension: nil) else { throw missingPart }
         let process = Process()
-        process.executableURL = URL(filePath: Bundle.main.object(forInfoDictionaryKey: "Doc2mdExecutable") as! String)
+        process.executableURL = launcher
         process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + ["--", file.path]
 
         var environment = ProcessInfo.processInfo.environment
@@ -154,7 +156,7 @@ enum Engine {
         do {
             try process.run()
         } catch {
-            throw Failure(error: "Could not find the doc2md command. Run pip3 install -e . and mac/build.sh to rebuild the app.")
+            throw missingPart
         }
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
@@ -163,6 +165,8 @@ enum Engine {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let outcome = try? decoder.decode(Outcome.self, from: data) { return outcome }
         if let failure = try? decoder.decode(Failure.self, from: data) { throw failure }
-        throw Failure(error: "Conversion stopped unexpectedly. Run doc2md on this file in Terminal to see why.")
+        let shellCouldNotRunCommand: ClosedRange<Int32> = 126...127
+        if shellCouldNotRunCommand.contains(process.terminationStatus) { throw missingPart }
+        throw Failure(error: "Conversion stopped unexpectedly. Check that the file opens in another app, then try again.")
     }
 }

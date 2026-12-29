@@ -10,10 +10,20 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "$1" >&2; exit 1; }
 
+case "${1:-}" in
+  "")
+    DOC2MD="$(command -v doc2md)" || fail "doc2md command not found. Install it first: pip3 install -e ."
+    DOC2MD="$(cd "$(dirname "$DOC2MD")" && pwd)/doc2md"
+    ;;
+  --standalone) [ "$(uname -m)" = arm64 ] || fail "The standalone app is built on Apple silicon." ;;
+  *) fail "Usage: mac/build.sh [--standalone]" ;;
+esac
 command -v swiftc >/dev/null || fail "Swift compiler not found. Install Apple's Command Line Tools first: xcode-select --install"
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || fail "The Mac app and Apple Vision helper require macOS 26 or newer. Use the command line with Tesseract on older versions."
-DOC2MD="$(command -v doc2md)" || fail "doc2md command not found. Install it first: pip3 install -e ."
-DOC2MD="$(cd "$(dirname "$DOC2MD")" && pwd)/doc2md"
+PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+PYTHON_SHA256="d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/../pyproject.toml")"
+APP="$WORK/doc2md.app"
 
 make_icon() {
   local iconset="$WORK/icon.iconset"
@@ -28,14 +38,11 @@ make_icon() {
 set_plist() { plutil -replace "$2" "$3" "$4" "$1/Contents/Info.plist"; }
 
 build_ocr() {
-  mkdir -p "$BIN"
   swiftc -O -parse-as-library -swift-version 5 -target "$TARGET" -o "$WORK/doc2md-ocr" "$HERE/ocr.swift"
-  mv "$WORK/doc2md-ocr" "$BIN/doc2md-ocr"
-  echo "Installed Apple Vision OCR helper: $BIN/doc2md-ocr"
 }
 
 build_app() {
-  local app="$WORK/doc2md.app"
+  local app="$APP"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   swiftc -O -parse-as-library -swift-version 6 -target "$TARGET" -o "$app/Contents/MacOS/doc2md" "$HERE"/app/*.swift
   cp "$HERE/../doc2md/defaults.json" "$WORK/icon.icns" "$app/Contents/Resources/"
@@ -46,19 +53,71 @@ build_app() {
   set_plist "$app" CFBundleIdentifier -string com.nixonsucuc.doc2md
   set_plist "$app" CFBundlePackageType -string APPL
   set_plist "$app" CFBundleIconFile -string icon
+  set_plist "$app" CFBundleShortVersionString -string "$VERSION"
+  set_plist "$app" CFBundleVersion -string "$VERSION"
   set_plist "$app" LSMinimumSystemVersion -string 26.0
   set_plist "$app" NSHighResolutionCapable -bool true
-  set_plist "$app" Doc2mdExecutable -string "$DOC2MD"
   set_plist "$app" CFBundleDocumentTypes -json \
     '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item"]}]'
+}
 
-  codesign --force --sign - "$app" 2>/dev/null
-  mkdir -p "$APPS"
+write_launcher() {
+  printf '#!/bin/sh\n%s\n' "$1" > "$APP/Contents/Resources/doc2md"
+  chmod +x "$APP/Contents/Resources/doc2md"
+}
+
+sign() {
+  local log
+  log="$(codesign --force --sign - "$@" 2>&1)" || fail "$log"
+}
+
+check_standalone() {
+  local home="$WORK/empty-home" sample="$WORK/sample.pdf"
+  mkdir -p "$home"
+  (cd "$HERE/.." && "$APP/Contents/Resources/python/bin/python3" -B -c "import sys, pathlib; from tests import fixtures; fixtures.illustrated_pdf(pathlib.Path(sys.argv[1]))" "$sample")
+  env -i HOME="$home" TMPDIR="$home" PATH=/usr/bin:/bin "$APP/Contents/Resources/doc2md" --no-vision "$sample" >/dev/null
+  grep -q 'Quarterly report' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read a sample PDF."
+  grep -q 'INVOICE 4250' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read the text inside a picture."
+  [ "$(ls -A "$home")" = Downloads ] || fail "Converting left extra files behind: $(ls -A "$home")"
+  codesign --verify --deep --strict "$APP" || fail "The packaged app's signature broke after running."
+}
+
+install_here() {
+  mkdir -p "$BIN" "$APPS"
+  mv "$WORK/doc2md-ocr" "$BIN/doc2md-ocr"
+  echo "Installed Apple Vision OCR helper: $BIN/doc2md-ocr"
+  write_launcher "exec $(printf %q "$DOC2MD") \"\$@\""
+  sign "$APP"
   rm -rf "$APPS/doc2md.app"
-  mv "$app" "$APPS/"
+  mv "$APP" "$APPS/"
   echo "Installed Mac app: $APPS/doc2md.app"
+}
+
+package_standalone() {
+  local resources="$APP/Contents/Resources" out="$HERE/../dist"
+  curl -fsSL "$PYTHON_URL" -o "$WORK/python.tar.gz"
+  echo "$PYTHON_SHA256  $WORK/python.tar.gz" | shasum -a 256 -c - >/dev/null || fail "The Python download did not match its checksum."
+  tar xzf "$WORK/python.tar.gz" -C "$resources"
+  "$resources/python/bin/python3" -m pip install -q --disable-pip-version-check --no-compile "$HERE/.."
+  local library="$resources/python/lib/python3.13"
+  rm -rf "$library"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$library"/site-packages/pip* "$resources"/python/{include,share} "$resources"/python/lib/{tcl*,tk*,itcl*,thread*,libtcl*,libtk*} "$library"/lib-dynload/_tkinter*
+  find "$resources/python/bin" ! -name 'python3*' ! -type d -delete
+  rm -rf "$library"/site-packages/pymupdf/{layout,mupdf-devel} "$library"/site-packages/doc2md-*/direct_url.json
+  find "$library/site-packages" -type d -name tests -prune -exec rm -rf {} +
+  "$resources/python/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$library" >/dev/null || true
+  mv "$WORK/doc2md-ocr" "$APP/Contents/MacOS/doc2md-ocr"
+  write_launcher 'here="$(cd "$(dirname "$0")" && pwd)"
+export DOC2MD_OCR="$here/../MacOS/doc2md-ocr"
+exec "$here/python/bin/python3" -I -B -m doc2md "$@"'
+  sign --deep "$APP"
+  check_standalone
+  mkdir -p "$out"
+  rm -f "$out/doc2md-$VERSION.zip"
+  ditto -c -k --keepParent "$APP" "$out/doc2md-$VERSION.zip"
+  echo "Packaged $(du -sh "$APP" | cut -f1) app: $out/doc2md-$VERSION.zip ($(du -h "$out/doc2md-$VERSION.zip" | cut -f1))"
 }
 
 make_icon
 build_ocr
 build_app
+if [ "${1:-}" = --standalone ]; then package_standalone; else install_here; fi

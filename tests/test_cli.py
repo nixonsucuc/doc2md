@@ -1,5 +1,8 @@
 import io
 import json
+import os
+import subprocess
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 
 from doc2md.cli import main
@@ -45,3 +48,12 @@ class CommandLine(Isolated):
         self.assertIn("error", bad)
         self.assertIn("error", missing)
         self.assertEqual(good["markdown"], f"{self.tmp}/out/ok/ok.md")
+
+    def test_converting_leaves_nothing_else_behind(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        source = fixtures.html(self.tmp / "page.html", "<h1>Hello</h1>")
+        environment = {"HOME": str(home), "TMPDIR": str(home), "PATH": os.environ["PATH"]}
+        subprocess.run([sys.executable, "-m", "doc2md", source, "--no-vision"], env=environment, check=True, capture_output=True)
+        written = {path.relative_to(home).as_posix() for path in home.rglob("*") if path.is_file()}
+        self.assertEqual(written, {"Downloads/doc2md/page/page.md", "Downloads/doc2md/page/report.json"})

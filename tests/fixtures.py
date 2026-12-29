@@ -4,7 +4,7 @@ import zipfile
 from email.message import EmailMessage
 from pathlib import Path
 
-import fitz
+import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 
 BODY = (
@@ -60,19 +60,19 @@ def small_logo() -> Image.Image:
 
 
 def report_pdf(path: Path, pages: int = 4, title: str = "") -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for number in range(pages):
         page = pdf.new_page()
         page.insert_text((72, 40), "ANNUAL REVIEW", fontsize=9)
         page.insert_text((72, 90), f"Section {'ABCDEFGH'[number]}", fontsize=18)
-        page.insert_textbox(fitz.Rect(72, 110, 520, 300), BODY * 2, fontsize=12)
+        page.insert_textbox(pymupdf.Rect(72, 110, 520, 300), BODY * 2, fontsize=12)
     pdf.set_metadata({"title": title})
     pdf.save(path)
     return path
 
 
 def scanned_pdf(path: Path, *pages: Image.Image) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for image in pages:
         page = pdf.new_page()
         page.insert_image(page.rect, stream=png(image))
@@ -81,17 +81,17 @@ def scanned_pdf(path: Path, *pages: Image.Image) -> Path:
 
 
 def illustrated_pdf(path: Path) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for heading, image in (("Quarterly report", text_image("INVOICE 4250")), ("Process overview", flowchart())):
         page = pdf.new_page()
         page.insert_text((72, 100), heading, fontsize=20)
         page.insert_text((72, 140), BODY[:75], fontsize=11)
-        page.insert_image(fitz.Rect(72, 180, 372, 400), stream=png(image))
+        page.insert_image(pymupdf.Rect(72, 180, 372, 400), stream=png(image))
     pdf.save(path)
     return path
 
 
-def draw_diagram(page: fitz.Page) -> None:
+def draw_diagram(page: pymupdf.Page) -> None:
     for index in range(24):
         page.draw_circle((60 + (index % 6) * 80, 80 + (index // 6) * 90), 20)
     for index, label in enumerate(["Mission", "People", "Money", "Places", "Hiring", "Training", "Grants", "Theatre"]):
@@ -99,16 +99,16 @@ def draw_diagram(page: fitz.Page) -> None:
 
 
 def drawn_diagram_pdf(path: Path) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page = pdf.new_page()
     draw_diagram(page)
-    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(30, 480, 110, 510), "uri": "https://example.com/mission"})
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(30, 480, 110, 510), "uri": "https://example.com/mission"})
     pdf.save(path)
     return path
 
 
 def repeated_diagram_pdf(path: Path) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for _ in range(2):
         draw_diagram(pdf.new_page())
     pdf.save(path)
@@ -129,43 +129,43 @@ def epub(path: Path, chapters: dict[str, str], images: dict[str, Image.Image]) -
 
 
 def linked_pdf(path: Path, title: str = "") -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page = pdf.new_page()
     page.insert_text((72, 100), "Schedule a consultation today", fontsize=12)
-    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, 88, 240, 104), "uri": "https://example.com/book"})
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(70, 88, 240, 104), "uri": "https://example.com/book"})
     pdf.set_metadata({"title": title})
     pdf.save(path)
     return path
 
 
 def linked_words_pdf(path: Path, links: dict[str, str]) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page = pdf.new_page()
     for row, (word, url) in enumerate(links.items()):
         top = 100 + row * 60
         page.insert_text((72, top), word, fontsize=12)
-        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, top - 12, 200, top + 4), "uri": url})
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(70, top - 12, 200, top + 4), "uri": url})
     pdf.save(path)
     return path
 
 
 def chapters_pdf(path: Path) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for number in range(1, 5):
         page = pdf.new_page()
         page.insert_text((72, 50), f"Chapter {number}", fontsize=22)
-        page.insert_textbox(fitz.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+        page.insert_textbox(pymupdf.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
     pdf.save(path)
     return path
 
 
 def rotated_pdf(path: Path, angle: int) -> Path:
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     for _ in range(3):
         page = pdf.new_page(width=600, height=800)
         page.set_rotation(angle)
         for top, text in ((40, "ANNUAL REVIEW"), (200, "Opening line of the page"), (230, "Another line of text")):
-            page.insert_text(fitz.Point(36, top) * page.derotation_matrix, text, rotate=angle)
+            page.insert_text(pymupdf.Point(36, top) * page.derotation_matrix, text, rotate=angle)
     pdf.save(path)
     return path
 
