@@ -47,7 +47,7 @@ Exit status is 1 if any file fails; the rest still convert.
 
 Set `GEMINI_API_KEY` to describe diagrams with Gemini. The Mac app saves its key in `~/.config/doc2md/env`; the command line reads only your environment. Without a key, nothing uploads and diagrams stay linked. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call.
 
-Default model: `gemini-flash-lite-latest`, a name Google moves to each new release. With a key set, the Mac app lists whatever models Google offers. Requests ask Google not to store what is sent (`store=False`), though its free tier may still use submitted data to improve its products.
+Default model: `gemini-flash-lite-latest`, a name Google moves to each new release. With a key set, the Mac app lists whatever models Google offers. On dense diagrams the default got about 1 arrow in 100 wrong; `gemini-helium` made no mistakes in the same test but was slower and sometimes did not answer. Requests ask Google not to store what is sent (`store=False`), though its free tier may still use submitted data to improve its products.
 
 Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more; the estimate learns from real use. Limits live in Settings or `~/.config/doc2md/config.json`:
 
