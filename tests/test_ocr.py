@@ -81,13 +81,13 @@ class Tesseract(Isolated):
 class AppleVision(Isolated):
     def test_a_scanned_table_survives(self):
         path = self.tmp / "table.pdf"
-        import fitz
+        import pymupdf
 
-        with fitz.open() as pdf:
+        with pymupdf.open() as pdf:
             page = pdf.new_page()
             for row, cells in enumerate((("Region", "Units", "Growth"), ("North", "1200", "12%"), ("South", "980", "8%"))):
                 for column, cell in enumerate(cells):
-                    box = fitz.Rect(72 + column * 140, 100 + row * 28, 212 + column * 140, 128 + row * 28)
+                    box = pymupdf.Rect(72 + column * 140, 100 + row * 28, 212 + column * 140, 128 + row * 28)
                     page.draw_rect(box)
                     page.insert_text((box.x0 + 6, box.y0 + 19), cell, fontsize=12)
             page.get_pixmap(dpi=200).save(self.tmp / "table.png")

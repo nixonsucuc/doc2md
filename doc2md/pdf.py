@@ -2,7 +2,7 @@ import re
 import statistics
 from pathlib import Path
 
-import fitz
+import pymupdf
 
 from .images import ImageFolder
 from .model import Document, Figure, Kind, Line, Link, Page, Unit
@@ -29,8 +29,8 @@ class UnreadablePdf(Exception):
 
 def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
     try:
-        pdf = fitz.open(path, filetype="pdf")
-    except fitz.FileDataError as error:
+        pdf = pymupdf.open(path, filetype="pdf")
+    except pymupdf.FileDataError as error:
         raise UnreadablePdf("it is not a valid PDF. Check that it opens in another app.") from error
     with pdf:
         if pdf.needs_pass:
@@ -68,34 +68,34 @@ def extract_markdown(path: Path, page_count: int) -> list[tuple[str, str]]:
     ]
 
 
-def extract_plain_text(pdf: fitz.Document) -> list[tuple[str, str]]:
+def extract_plain_text(pdf: pymupdf.Document) -> list[tuple[str, str]]:
     texts = [sheet.get_text() for sheet in pdf]
     return [(text, "" if text.strip() else "scanned") for text in texts]
 
 
-def read_lines(sheet: fitz.Page) -> list[Line]:
+def read_lines(sheet: pymupdf.Page) -> list[Line]:
     width, height = sheet.rect.width, sheet.rect.height
     lines = []
-    for block in sheet.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]:
+    for block in sheet.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
         for line in block["lines"]:
             text = "".join(span["text"] for span in line["spans"]).strip()
-            box = (fitz.Rect(line["bbox"]) * sheet.rotation_matrix).normalize()
+            box = (pymupdf.Rect(line["bbox"]) * sheet.rotation_matrix).normalize()
             if text:
                 lines.append(Line(text, box.x0 / width, 1 - box.y1 / height, box.width / width, box.height / height))
     return lines
 
 
-def render(sheet: fitz.Page, folder: ImageFolder, kind: Kind) -> Figure:
+def render(sheet: pymupdf.Page, folder: ImageFolder, kind: Kind) -> Figure:
     long_side = max(sheet.rect.width, sheet.rect.height)
     zoom = min(RENDER_DPI / 72, RENDER_MAX_LONG_SIDE / long_side)
-    pixels = sheet.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+    pixels = sheet.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
     label = f"page{sheet.number + 1}"
     figure = folder.add(pixels.tobytes("jpeg", jpg_quality=RENDER_QUALITY), label)
     figure.kind = kind
     return figure
 
 
-def is_drawn_as_diagram(sheet: fitz.Page) -> bool:
+def is_drawn_as_diagram(sheet: pymupdf.Page) -> bool:
     if len(sheet.get_images()) > DIAGRAM_MAX_IMAGES:
         return False
     lines = [line.strip() for line in sheet.get_text().splitlines() if line.strip()]
@@ -107,7 +107,7 @@ def is_drawn_as_diagram(sheet: fitz.Page) -> bool:
 
 
 def embedded_images(
-    pdf: fitz.Document, sheet: fitz.Page, folder: ImageFolder, seen: set[int]
+    pdf: pymupdf.Document, sheet: pymupdf.Page, folder: ImageFolder, seen: set[int]
 ) -> list[Figure]:
     references = {image[0] for image in sheet.get_images(full=True)} - seen
     seen |= references
@@ -122,7 +122,7 @@ def embedded_images(
     return figures
 
 
-def read_links(sheet: fitz.Page) -> list[Link]:
+def read_links(sheet: pymupdf.Page) -> list[Link]:
     links = {}
     for annotation in sheet.get_links():
         url = (annotation.get("uri") or "").strip()
@@ -137,7 +137,7 @@ def reads_as_anchor(text: str) -> bool:
     return len(text) <= ANCHOR_MAX_LENGTH and len(stray) <= ANCHOR_MAX_STRAY_LETTERS
 
 
-def declared_title(pdf: fitz.Document) -> str:
+def declared_title(pdf: pymupdf.Document) -> str:
     title = ((pdf.metadata or {}).get("title") or "").strip()
     is_real = (
         3 <= len(title) <= 200

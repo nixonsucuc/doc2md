@@ -140,7 +140,7 @@ enum Engine {
     @concurrent
     static func convert(_ file: URL, approved: Bool, apiKey: String) async throws -> Outcome {
         let process = Process()
-        process.executableURL = URL(filePath: Bundle.main.object(forInfoDictionaryKey: "Doc2mdExecutable") as! String)
+        process.executableURL = Bundle.main.url(forResource: "doc2md", withExtension: nil)
         process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + ["--", file.path]
 
         var environment = ProcessInfo.processInfo.environment
@@ -154,7 +154,7 @@ enum Engine {
         do {
             try process.run()
         } catch {
-            throw Failure(error: "Could not find the doc2md command. Run pip3 install -e . and mac/build.sh to rebuild the app.")
+            throw Failure(error: "Part of the app is missing. Install doc2md again.")
         }
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()

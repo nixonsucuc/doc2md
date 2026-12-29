@@ -1,26 +1,38 @@
 # doc2md
 
-Turn documents and scans into Markdown files for language models. They are read on your machine. Only diagrams that text cannot capture go to Gemini, within limits you set, and anything left out is named.
+**Drag a document onto the doc2md icon. Find it as Markdown in Downloads.**
 
-```bash
-pip3 install -e .   # requires Python 3.11 or newer
-mac/build.sh        # macOS 26+: Apple Vision OCR and the Mac app
-doc2md report.pdf   # prints the Markdown file path
-```
+That is all there is to think about: no command to remember, no layout model to download, no settings to choose first. The result is ready to give to a language model.
 
-On other systems, install `tesseract` instead of `mac/build.sh` (reads scanned text, not scanned tables).
+<img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a presentation and a book, each converted and ready to copy">
 
-## What you get
-
-- **Scanned pages as Markdown:** paragraphs, headings, lists and tables rebuilt from line positions.
-- **Citable pages:** each page of a longer PDF opens with `<!-- page 12, printed 48 -->`. The printed number is there when the page shows one. Running headers are gone.
-- **Images in place:** pictures stay beside their paragraph, with any text in them quoted below. Logos are dropped.
-- **Diagrams described once:** each description names the model that wrote it and is kept, so converting again costs nothing.
-- **No silent gaps:** unread pages, skipped diagrams and failed ZIP entries appear at the end of the Markdown file and in `report.json`.
+- **Scans work too.** Scanned pages come back as real paragraphs, headings, lists and tables.
+- **You can cite it.** Each page of a longer PDF opens with `<!-- page 12, printed 48 -->`, with the printed number when the page shows one. Running headers are gone.
+- **Pictures stay in place,** with any text in them quoted below. Diagrams can be described in words, once, by a model you choose.
+- **It tells you what it missed.** Unread pages, skipped diagrams and failed ZIP entries are named at the end of the file.
+- **Documents are read on your machine.** Only images that look like diagrams can go to Gemini, and only if you add a key.
 
 Reads PDF, DOCX, PPTX, EPUB, HTML, CSV, TXT, Markdown, JSON, XML, `.ipynb`, `.eml`, `.msg`, ZIP and images.
 
+## Install
+
+The Mac app needs macOS 26 on Apple silicon, Python 3.11 or newer and Apple's Command Line Tools:
+
+```bash
+git clone https://github.com/nixonsucuc/doc2md && cd doc2md
+pip3 install -e .
+mac/build.sh        # puts doc2md.app in ~/Applications
+```
+
+Keep the icon in your Dock or Finder sidebar and drop files on it. Each one gets a folder in `~/Downloads/doc2md`.
+
+On other systems, `pip3 install -e .` gives you the command line. Add `tesseract` to read scanned text (not scanned tables).
+
 ## Use
+
+**The app:** drop files on the icon or the window. Then copy the Markdown, drag the file into a chat, or show it in Finder. Settings (⌘,) save automatically.
+
+**The command line** does the same:
 
 ```bash
 doc2md report.pdf notes.docx         # one folder each in ~/Downloads/doc2md
@@ -41,8 +53,6 @@ cat "$(doc2md report.pdf)"           # stdout prints only the Markdown file path
 
 Exit status is 1 if any file fails; the rest still convert.
 
-**On macOS**, drop files on `~/Applications/doc2md.app` in the Dock or window. Copy Markdown, drag the Markdown file into a chat, or show it in Finder. Settings (⌘,) save automatically.
-
 ## Diagram descriptions
 
 Set `GEMINI_API_KEY` to describe diagrams with Gemini. The Mac app saves its key in `~/.config/doc2md/env`; the command line reads only your environment. Without a key, nothing uploads and diagrams stay linked. Use `--no-vision` or Settings for private files, since telling a diagram from a photo is a judgment call.
@@ -61,11 +71,11 @@ Descriptions are kept in `~/.config/doc2md/descriptions`. Delete the folder to c
 
 ## How it compares
 
-[MarkItDown](https://github.com/microsoft/markitdown) is lighter and reads more formats, but not scans. [Docling](https://github.com/docling-project/docling) and [Marker](https://github.com/datalab-to/marker) download layout models suited to formulas and large batches. doc2md downloads no models, uses macOS OCR, and stays strict about cost, privacy and reporting gaps.
+[Docling](https://github.com/docling-project/docling) and [Marker](https://github.com/datalab-to/marker) are the better choice for formulas and large batches. You run them from a terminal or your own code, and they download layout models first. doc2md is for the other case: you have a file, you want the Markdown, and you do not want to think about the tool. [MarkItDown](https://github.com/microsoft/markitdown) reads more formats, but not scans.
 
 ## Built on
 
-[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PyMuPDF](https://pymupdf.readthedocs.io/), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed; **PyMuPDF is AGPL-3.0 or commercial**, which matters if you distribute it.
+[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PyMuPDF](https://pymupdf.readthedocs.io/), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed; **PyMuPDF is AGPL-3.0 or commercial**, which matters if you distribute it. `mac/build.sh --standalone` packages an app that needs no Python; as a whole that app is under AGPL-3.0.
 
 ## Contributing
 

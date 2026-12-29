@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "doc2md"
 version = "1.0.0"
-description = "Convert documents and scans into Markdown files for language models on your machine"
+description = "Drag a document onto the icon, find it as Markdown in Downloads. Reads scans, keeps page numbers, says what it missed."
 license = "MIT"
 readme = "README.md"
 requires-python = ">=3.11"
