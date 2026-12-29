@@ -57,7 +57,8 @@ def render_page(page: Page, transcriber: Transcriber) -> str:
         body = join(embed(page.facsimile), content or body)
     for figure in page.figures:
         body = place(body, figure, transcriber)
-    return attach_links(body, page.links)
+    body = attach_links(body, page.links)
+    return join(body, "\n".join(["**Reader's notes:**", "", *page.reader_notes]) if page.reader_notes else "")
 
 
 def embed(figure: Figure) -> str:

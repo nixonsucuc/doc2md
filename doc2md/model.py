@@ -69,6 +69,7 @@ class Page:
     facsimile: Figure | None = None
     lines: list[Line] = field(default_factory=list)
     printed_number: str = ""
+    reader_notes: list[str] = field(default_factory=list)
     unit: Unit = Unit.WHOLE
     file: str = ""
 

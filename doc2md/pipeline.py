@@ -95,6 +95,7 @@ def convert(
     use_vision: bool = True,
     approve_vision: bool = False,
     keep_scans: bool = False,
+    as_scan: bool = False,
 ) -> Result:
     started = time.monotonic()
     settings = settings or Settings.load()
@@ -114,7 +115,7 @@ def convert(
     with tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
         scans = images if keep_scans else ImageFolder(Path(scratch), linked=False)
         try:
-            document = read_document(source, images, scans)
+            document = read_document(source, images, scans, as_scan)
         except Exception as error:
             raise ConversionError(f"Could not read {source.name}: {error}") from error
         classify_figures(document)

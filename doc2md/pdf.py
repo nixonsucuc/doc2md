@@ -19,6 +19,8 @@ DIAGRAM_MAX_IMAGES = 2
 ANCHOR_MAX_LENGTH = 80
 ANCHOR_MAX_STRAY_LETTERS = 1
 
+MARKED_TEXT = {"Highlight": "Highlighted", "Underline": "Underlined", "Squiggly": "Underlined", "StrikeOut": "Crossed out"}
+WRITTEN_NOTES = {"Text", "FreeText"}
 DEFAULT_TITLES = {"untitled", "document", "microsoft word document", "pdf document"}
 FILENAME_TITLE = re.compile(r".*\.(pdf|docx?|indd|ai|qxd)|[\d\s.\-_]+", re.IGNORECASE)
 
@@ -27,7 +29,7 @@ class UnreadablePdf(Exception):
     pass
 
 
-def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool = False) -> Document:
     try:
         pdf = pymupdf.open(path, filetype="pdf")
     except pymupdf.FileDataError as error:
@@ -43,8 +45,11 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
             document.warnings.append(f"Only plain text was read, without headings or tables: {error}")
             extracted = extract_plain_text(pdf)
         for sheet, (text, ocr_reason) in zip(pdf, extracted):
-            page = Page(text=text, links=read_links(sheet), lines=read_lines(sheet), unit=Unit.PAGE)
-            if ocr_reason:
+            page = Page(
+                text=text, links=read_links(sheet), lines=read_lines(sheet),
+                reader_notes=read_notes(sheet), unit=Unit.PAGE,
+            )
+            if ocr_reason or as_scan:
                 page.facsimile = render(sheet, scans, Kind.SCAN)
             elif is_drawn_as_diagram(sheet):
                 page.facsimile = render(sheet, images, Kind.DIAGRAM)
@@ -130,6 +135,26 @@ def read_links(sheet: pymupdf.Page) -> list[Link]:
             under_link = " ".join(sheet.get_text("text", clip=annotation["from"]).split())
             links[url] = Link(under_link if reads_as_anchor(under_link) else "", url)
     return list(links.values())
+
+
+def read_notes(sheet: pymupdf.Page) -> list[str]:
+    words = sheet.get_text("words")
+    notes = []
+    for annotation in sheet.annots() or ():
+        kind = annotation.type[1]
+        comment = " ".join(annotation.info.get("content", "").split())
+        if kind in MARKED_TEXT:
+            corners = annotation.vertices or []
+            strips = [pymupdf.Quad(corners[start:start + 4]).rect for start in range(0, len(corners), 4)]
+            marked = " ".join(
+                word[4] for word in words
+                if any(pymupdf.Point((word[0] + word[2]) / 2, (word[1] + word[3]) / 2) in strip for strip in strips)
+            )
+            if marked or comment:
+                notes.append(f"- {MARKED_TEXT[kind]}: “{marked}”" + (f" Note: {comment}" if comment else ""))
+        elif kind in WRITTEN_NOTES and comment:
+            notes.append(f"- Note: {comment}")
+    return notes
 
 
 def reads_as_anchor(text: str) -> bool:

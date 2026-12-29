@@ -54,6 +54,7 @@ final class Job: Identifiable {
     var state = State.waiting
     var wasCopied = false
     var approved = false
+    var readsAsScan = false
 
     init(source: URL, copiesWhenDone: Bool = false) {
         self.source = source
@@ -99,6 +100,13 @@ final class Conversions {
         start()
     }
 
+    func readAsScan(_ job: Job) {
+        job.readsAsScan = true
+        job.state = .waiting
+        queue.append(job)
+        start()
+    }
+
     func clear() { jobs.removeAll { !$0.isPending } }
 
     func remove(_ ids: Set<Job.ID>) { jobs.removeAll { ids.contains($0.id) && !$0.isPending } }
@@ -131,7 +139,7 @@ final class Conversions {
                 let job = queue.removeFirst()
                 job.state = .converting
                 do {
-                    job.state = .finished(try await Engine.convert(job.source, approved: job.approved, apiKey: preferences.apiKey))
+                    job.state = .finished(try await Engine.convert(job.source, approved: job.approved, readsAsScan: job.readsAsScan, apiKey: preferences.apiKey))
                     if job.copiesWhenDone { Task { await job.copyMarkdown() } }
                 } catch let failure as Failure {
                     job.state = .failed(failure.error)
@@ -158,6 +166,8 @@ extension Job {
         wasCopied = false
     }
 
+    var canReadAsScan: Bool { source.pathExtension.lowercased() == "pdf" && !readsAsScan }
+
     var isPending: Bool {
         switch state {
         case .waiting, .converting: true
@@ -168,12 +178,12 @@ extension Job {
 
 enum Engine {
     @concurrent
-    static func convert(_ file: URL, approved: Bool, apiKey: String) async throws -> Outcome {
+    static func convert(_ file: URL, approved: Bool, readsAsScan: Bool, apiKey: String) async throws -> Outcome {
         let missingPart = Failure(error: "Part of doc2md is missing. Install it again.")
         guard let launcher = Bundle.main.url(forResource: "doc2md", withExtension: nil) else { throw missingPart }
         let process = Process()
         process.executableURL = launcher
-        process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + ["--", file.path]
+        process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + (readsAsScan ? ["--as-scan"] : []) + ["--", file.path]
 
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"

@@ -23,7 +23,7 @@ struct ConversionsView: View {
                 List(conversions.jobs, selection: $conversions.selection) { job in
                     JobRow(
                         job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) },
-                        preview: { conversions.preview([job.id]) }
+                        preview: { conversions.preview([job.id]) }, readAsScan: { conversions.readAsScan(job) }
                     )
                 }
                 .onCopyCommand {
@@ -78,6 +78,7 @@ struct JobRow: View {
     let approve: () -> Void
     let remove: () -> Void
     let preview: () -> Void
+    let readAsScan: () -> Void
 
     var body: some View {
         if let outcome = job.outcome {
@@ -86,6 +87,7 @@ struct JobRow: View {
                 Button("Preview", action: preview)
                 Button("Open") { NSWorkspace.shared.open(outcome.file) }
                 Button("Show in Finder") { reveal(outcome.file) }
+                if job.canReadAsScan { Button("Text Looks Wrong? Read as Scan", action: readAsScan) }
                 Divider()
                 Button("Remove from List", action: remove)
             }
@@ -119,7 +121,7 @@ struct JobRow: View {
         case .waiting:
             Text("Waiting").foregroundStyle(.secondary)
         case .converting:
-            Text(job.approved ? "Describing diagrams…" : "Converting…").foregroundStyle(.secondary)
+            Text(job.approved ? "Describing diagrams…" : job.readsAsScan ? "Reading every page as a scan…" : "Converting…").foregroundStyle(.secondary)
         case .failed(let message):
             Notice(message, systemImage: "xmark.octagon.fill", tint: .red)
         case .finished(let outcome):

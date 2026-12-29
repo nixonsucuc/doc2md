@@ -5,9 +5,12 @@ import subprocess
 import unittest
 import zipfile
 from email import policy
+from email.message import EmailMessage
 from email.parser import BytesParser
 from pathlib import Path
 from unittest import mock
+
+import pymupdf
 
 from doc2md import ConversionError
 from tests import fixtures
@@ -94,6 +97,26 @@ class Pdf(Isolated):
     def test_link_annotations_become_links(self):
         _, markdown = self.convert(fixtures.linked_pdf(self.tmp / "links.pdf"))
         self.assertIn("[Schedule a consultation today](https://example.com/book)", markdown)
+
+    def test_the_readers_highlights_and_notes_are_kept(self):
+        with pymupdf.open(fixtures.report_pdf(self.tmp / "plain.pdf")) as pdf:
+            second_page, third_page = pdf[1], pdf[2]
+            mark = second_page.add_highlight_annot(second_page.search_for("three new markets")[0])
+            mark.set_info(content="Which ones?")
+            mark.update()
+            third_page.add_text_annot((72, 400), "Ask Ana")
+            pdf.save(self.tmp / "marked.pdf")
+        _, markdown = self.convert(self.tmp / "marked.pdf")
+        second, third = markdown.split("<!-- page 2")[1].split("<!-- page 3")
+        self.assertIn("**Reader's notes:**\n\n- Highlighted: “three new markets” Note: Which ones?", second)
+        self.assertIn("- Note: Ask Ana", third.split("<!-- page 4")[0])
+
+    def test_a_typed_pdf_can_be_read_as_a_scan(self):
+        self.ocr_returns(column("What the page shows"))
+        result, markdown = self.convert(fixtures.report_pdf(self.tmp / "report.pdf"), as_scan=True)
+        self.assertEqual(result.pages_read_by_ocr, 4)
+        self.assertIn("What the page shows", markdown)
+        self.assertNotIn("three new markets", markdown)
 
     def test_a_broken_pdf_fails_plainly(self):
         source = self.tmp / "broken.pdf"
@@ -200,6 +223,23 @@ class OtherFormats(Isolated):
             self.assertIn(part, markdown)
         self.assertEqual(markdown.count("](images/"), 1)
         self.assertLess(markdown.index("> TOTAL 777"), markdown.index("Regards"))
+
+    def test_attachments_are_read_after_the_message(self):
+        message = EmailMessage()
+        message["Subject"] = "Rates"
+        message.set_content("See attached.")
+        forwarded = EmailMessage()
+        forwarded["Subject"] = "Earlier"
+        forwarded.set_content("Old words")
+        message.add_attachment(b"Name;Price\nRent;1200\n", "text", "csv", filename="rates.csv")
+        message.add_attachment(b"Name;Price\nRent;1300\n", "text", "csv", filename="rates.csv")
+        message.add_attachment(b"\x00", "application", "octet-stream", filename="data.bin")
+        message.add_attachment(forwarded)
+        (self.tmp / "rates.eml").write_bytes(message.as_bytes())
+        result, markdown = self.convert(self.tmp / "rates.eml")
+        self.assertIn("See attached.\n\n# rates.csv\n\n| Name | Price |\n| --- | --- |\n| Rent | 1200 |\n\n# 2. rates.csv", markdown)
+        self.assertIn("# attached message.eml\n\n# Earlier\n\nOld words", markdown)
+        self.assertEqual(result.warnings, ["data.bin: skipped because the format is not supported"])
 
     def test_a_zipped_email_keeps_its_subject(self):
         self.ocr_returns(column("TOTAL 777"))

@@ -39,6 +39,7 @@ def main(arguments: list[str] | None = None) -> int:
                 use_vision=not options.no_vision,
                 approve_vision=options.vision_ok,
                 keep_scans=options.keep_page_scans,
+                as_scan=options.as_scan,
             )
         except ConversionError as error:
             failures += 1
@@ -76,6 +77,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser.add_argument("--max-vision", type=count, default=settings.vision_hard_cap, metavar="N",
                         help=f"describe at most N diagrams in this document (document limit: {settings.vision_hard_cap})")
     parser.add_argument("-m", "--model", default=settings.vision_model, help="Gemini model for diagram descriptions (default: %(default)s)")
+    parser.add_argument("--as-scan", action="store_true", help="read every PDF page as an image, for files whose text comes out scrambled")
     parser.add_argument("--keep-page-scans", action="store_true", help="save and link the image of each scanned page")
     parser.add_argument("--json", action="store_true", help="print one JSON summary per file for scripts")
     parser.add_argument("-v", "--verbose", action="store_true", help="show conversion progress")

@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) { NSApp.servicesProvider = self }
 
+    @objc func paste(_ sender: Any?) { conversions.addClipboard() }
+
     @objc func convertFiles(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         conversions.addClipboard(pasteboard)
     }

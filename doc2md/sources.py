@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 from charset_normalizer import from_bytes
+from olefile import OleFileIO
 
 from . import macos
 from .images import ImageFolder, adopt_images, from_archive, from_folder
@@ -25,6 +26,8 @@ SLIDE_MARKER = re.compile(r"<!-- Slide number: \d+ -->\n?")
 BLANK_HEADER = re.compile(r"^\|(?: +\|)+\n(\|(?: --- \|)+)\n(\|.*\|)$", re.MULTILINE)
 TYPED_BULLET = re.compile(r"^[ \t]*•\s+", re.MULTILINE)
 WORD_LINK = re.compile(r'HYPERLINK +"([^"\s]+)"(?: *\\\\\w(?: +"[^"]*")?)* *')
+OUTLOOK_NAMES = {"__substg1.0_3707001F": "utf-16-le", "__substg1.0_3707001E": "cp1252"}
+OUTLOOK_DATA = "__substg1.0_37010102"
 WESTERN = "cp1252"
 WESTERN_MAX_ACCENTED = 0.3
 
@@ -33,16 +36,16 @@ PACKAGES = {".docx", ".pptx", ".epub"}
 SPREADSHEETS = {".xlsx", ".xlsm"}
 DELIMITED = {".csv", ".tsv"}
 PLAIN_TEXTS = {".txt", ".json", ".ipynb", ".xml", ".md"}
-TEXTS = PLAIN_TEXTS | {".html", ".htm", ".msg"}
-SUPPORTED = IMAGES | PACKAGES | SPREADSHEETS | DELIMITED | TEXTS | macos.FORMATS | {".pdf", ".eml", ".zip"}
+TEXTS = PLAIN_TEXTS | {".html", ".htm"}
+SUPPORTED = IMAGES | PACKAGES | SPREADSHEETS | DELIMITED | TEXTS | macos.FORMATS | {".pdf", ".eml", ".msg", ".zip"}
 
 
-def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+def read_document(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool = False) -> Document:
     if path.is_dir():
         return read_folder(path, images, scans)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return read_pdf(path, images, scans)
+        return read_pdf(path, images, scans, as_scan)
     if suffix in IMAGES:
         return read_image(path.read_bytes(), path.stem, images)
     if suffix in macos.CAMERA:
@@ -54,7 +57,9 @@ def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Docume
     if suffix in DELIMITED:
         return read_delimited(path)
     if suffix == ".eml":
-        return read_email(path, images)
+        return read_email(path, images, scans)
+    if suffix == ".msg":
+        return read_outlook(path, images, scans)
 
     if suffix == ".zip":
         return read_archive(path, images, scans)
@@ -173,7 +178,7 @@ def read_image(data: bytes, name: str, images: ImageFolder) -> Document:
     return Document([Page(facsimile=figure)], title=name)
 
 
-def read_email(path: Path, images: ImageFolder) -> Document:
+def read_email(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
     message: EmailMessage = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
     pictures = [part for part in message.walk() if part.get_content_maintype() == "image"]
     by_content_id = {
@@ -200,12 +205,56 @@ def read_email(path: Path, images: ImageFolder) -> Document:
             page.figures.append(figure)
 
     headers = [f"**{name}:** {message[name]}" for name in ("From", "To", "Cc", "Date") if message[name]]
-    attachments = [part.get_filename() for part in message.iter_attachments() if part.get_filename()]
-    if attachments:
-        headers.append(f"**Attachments:** {', '.join(attachments)}")
+    attachments = [
+        (part.get_filename() or "attached message.eml", content_of(part))
+        for part in message.iter_attachments() if part.get_content_maintype() != "image"
+    ]
+    names = [part.get_filename() for part in message.iter_attachments() if part.get_filename()]
+    if names:
+        headers.append(f"**Attachments:** {', '.join(names)}")
     subject = f"# {message['Subject']}" if message["Subject"] else ""
     page.text = "\n\n".join(filter(None, [subject, "  \n".join(headers), page.text]))
-    return Document([page], title=path.stem)
+    return with_attachments(Document([page], title=path.stem), attachments, images, scans)
+
+
+def content_of(part: EmailMessage) -> bytes:
+    if part.get_content_type() == "message/rfc822":
+        return part.get_payload(0).as_bytes()
+    return part.get_payload(decode=True) or b""
+
+
+def read_outlook(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+    message = Document([Page(text=to_markdown(path.read_bytes(), ".msg"))], title=path.stem)
+    with OleFileIO(path) as container:
+        folders = sorted({entry[0] for entry in container.listdir() if entry[0].startswith("__attach")})
+        attachments = []
+        for number, folder in enumerate(folders, 1):
+            data = f"{folder}/{OUTLOOK_DATA}"
+            title = next(
+                (container.openstream(f"{folder}/{name}").read().decode(encoding, "replace")
+                 for name, encoding in OUTLOOK_NAMES.items() if container.exists(f"{folder}/{name}")),
+                f"attachment {number}",
+            )
+            if container.exists(data):
+                attachments.append((title, container.openstream(data).read()))
+            else:
+                message.warnings.append(f"{title}: could not read this attachment")
+    return with_attachments(message, attachments, images, scans)
+
+
+def with_attachments(
+    message: Document, attachments: list[tuple[str, bytes]], images: ImageFolder, scans: ImageFolder
+) -> Document:
+    with tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
+        entries: dict[str, Fetch] = {}
+        for name, data in attachments:
+            file = Path(tempfile.mkdtemp(dir=scratch), PurePosixPath(name).name)
+            file.write_bytes(data)
+            entries[f"{len(entries) + 1}. {name}" if name in entries else name] = partial(Path, file)
+        attached = read_collection(entries, images, scans)
+    message.pages += attached.pages
+    message.warnings += attached.warnings
+    return message
 
 
 def email_body(message: EmailMessage) -> str:
