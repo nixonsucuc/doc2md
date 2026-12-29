@@ -62,9 +62,9 @@ Lines inside a recognised table do not count as labels, so a table is never sent
 | Constant | Value | Evidence |
 |---|---|---|
 | `PARAGRAPH_GAP` | 1.4 | Lines in a paragraph sit at 1.00–1.15× the pitch, paragraph breaks at 1.5×, sections at 3–4×. |
-| `HEADING_HEIGHT` | 1.3 | Box height of plain body text already varies 0.89–1.22× by which letters are on the line. |
+| `HEADING_HEIGHT` | 1.3 | Box height of plain body text already varies 0.89–1.22× by which letters are on the line. A title set apart above a full line of text may instead reach 1.3× in letter size, √(height × width per character): on a three-page synthetic scan titles measured 1.18–1.22× by height but 1.41–1.43× by letter size. |
 | `HEADING_MAX_WORDS` | 8 | Longer lines are sentences. |
-| `HEADING_MAX_WIDTH` | 0.8 | Full-width lines are prose whatever their size. |
+| `HEADING_MAX_WIDTH` | 0.8 | Full-width lines are prose whatever their size. The line under a title must be wider than this, which keeps out most chart labels. |
 | `COLUMN_JUMP` | 0.05 | A jump back up the page is a new column. |
 | `INDENT` | 0.015 | Body lines sit within 0.003 of each other; paragraph openings about 0.027 further right. |
 | `SAME_ROW` | 0.5 | Two boxes within half a line height are one line the engine split. |
@@ -76,6 +76,8 @@ Findings that cost time to learn:
 
 - **Never sort lines by position.** Apple Vision already reads column by column. Sorting interleaves the columns.
 - **Type size does not find headings on scans.** By box height, the largest heading on a page ranked 23rd of 72, because capitals have no descenders. Width per character worked on clean pages and promoted eleven lines of noise on a newspaper clipping. Isolation, width and wording do the work; size only supports them.
+- **Weigh lines by their characters on short pages.** With five lines on a page, the plain median width was the title itself (0.25 against 0.55–0.62 for the body), so the title counted as full width and the running head (0.18) as body text.
+- **Letter size needs the text below it.** On 38 public PDFs, 35 of them also read entirely as scans, letter size and space alone also promoted `MatMul`, `You` and `35b`. Requiring a full line underneath removed them. One word of a rotated figure (`my`) still passes.
 - **Known miss:** a title-case heading at body size (`Attitudes of the Head`) stays plain text. A missing heading costs less than a wrong one.
 
 ## Running headers and page numbers (`furniture.py`)
@@ -83,8 +85,10 @@ Findings that cost time to learn:
 | Constant | Value | Evidence |
 |---|---|---|
 | `EDGE_BAND` | 0.08 | Top and bottom share of the page where headers live. |
-| `MAX_WIDTH` | 0.7 | Headers ran 0.20× the median line width; body text 1.00×. |
+| `MAX_WIDTH` | 0.7 | Headers ran 0.20× the median line width; body text 1.00×. Weighed by characters, the running head on a scan of five lines a page is 0.32×. |
 | `MIN_PAGES` | 3 | On a 28-page sample the title repeated on 24 pages but the chapter author on only 8. |
+
+A number that stays the same on every page, such as the year in `ANNUAL REVIEW 2025`, is not a page number. Each repeated line is counted on its own.
 
 Repetition is the only evidence. By position alone, a real heading (`MAKE YOU LAUGH`) looked like a page number.
 

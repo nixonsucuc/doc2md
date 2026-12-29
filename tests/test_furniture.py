@@ -4,7 +4,7 @@ from pathlib import Path
 from doc2md.furniture import strip_furniture
 from doc2md.layout import reflow
 from doc2md.model import Figure, Kind, Page, Unit
-from tests.support import column, line
+from tests.support import column, line, report_page
 
 
 def scan(*edges, body="body text of this page"):
@@ -45,6 +45,16 @@ class ScannedPages(unittest.TestCase):
         pages = [scan("Overview", body="Overview") for _ in range(3)]
         self.assertEqual(strip(pages)[0][1], "Overview")
 
+    def test_a_header_on_a_page_of_few_lines_goes_and_its_year_is_not_the_page_number(self):
+        pages = [
+            Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=report_page(number=number)), unit=Unit.PAGE)
+            for number in ("41", "42", "43")
+        ]
+        for (printed, text), number in zip(strip(pages), ("41", "42", "43")):
+            self.assertEqual(printed, number)
+            self.assertTrue(text.startswith("## Results by region\n\nRevenue rose"))
+            self.assertTrue(text.endswith("for most of it."))
+
 
 class PrintedNumbers(unittest.TestCase):
     def numbers(self, *printed):
@@ -75,6 +85,10 @@ class TextPages(unittest.TestCase):
         for step, expected in ((1, ["", "", ""]), (100, ["100", "200", "300"])):
             pages = [typed(("Body", 0.8), (str(number * step), 0.11)) for number in (1, 2, 3)]
             self.assertEqual([text.removeprefix("Body").strip() for _, text in strip(pages)], expected)
+
+    def test_a_year_in_the_header_does_not_hide_the_page_number(self):
+        pages = [typed(("Review 2025", 0.96), ("Body", 0.8), (str(number), 0.04)) for number in (7, 8, 9)]
+        self.assertEqual(strip(pages), [("7", "Body"), ("8", "Body"), ("9", "Body")])
 
     def test_numbered_chapters_and_totals_stay(self):
         pages = [

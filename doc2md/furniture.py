@@ -2,7 +2,7 @@ import re
 import statistics
 from collections import Counter
 
-from .layout import HEADING_HEIGHT
+from .layout import HEADING_HEIGHT, typical
 from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
@@ -59,7 +59,7 @@ def in_margin(line: Line) -> bool:
 def candidates(page: Page, index: int) -> list[tuple[str, Line]]:
     if page.facsimile and page.facsimile.lines:
         lines = page.facsimile.lines
-        measure = statistics.median(line.width for line in lines)
+        measure = typical([line.width for line in lines], [line.text for line in lines])
         return [
             (signature(line.text), line) for line in lines
             if in_margin(line) and line.width < measure * MAX_WIDTH
@@ -105,13 +105,20 @@ def strip_furniture(pages: list[Page]) -> None:
     appearances = Counter(key for found in edges for key in {key for key, _ in found})
     running = {key for key, count in appearances.items() if key and count >= MIN_PAGES}
 
+    counts = {
+        key: keep_ascending([
+            next((page_number(line.text) for found_key, line in found if found_key == key), "") for found in edges
+        ])
+        for key in running
+    }
+
     numbers = []
-    for page, found in zip(pages, edges):
+    for index, (page, found) in enumerate(zip(pages, edges)):
         repeated = [line for key, line in found if key in running]
         page.text = without_edges(page, repeated)
         if page.facsimile:
             page.facsimile.reading = [item for item in page.facsimile.reading if item not in repeated]
-        numbers.append(next(filter(None, (page_number(line.text) for line in repeated)), ""))
+        numbers.append(next(filter(None, (counts[key][index] for key, _ in found if key in running)), ""))
 
     for page, number in zip(pages, keep_ascending(numbers)):
         page.printed_number = number

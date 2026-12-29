@@ -19,6 +19,16 @@ def column(*texts, top=0.90, pitch=0.02, **geometry):
     return [line(text, bottom=top - index * pitch, **geometry) for index, text in enumerate(texts)]
 
 
+def report_page(title="Results by region", header="ANNUAL REVIEW 2025", number="41"):
+    return [
+        line(header, left=0.083, bottom=0.940, width=0.179, height=0.0189),
+        line(title, left=0.084, bottom=0.856, width=0.251, height=0.0305),
+        line("Revenue rose in every region where stores had been open for more than a", left=0.085, bottom=0.812, width=0.624, height=0.0220),
+        line("year, and managers credited longer opening hours for most of it.", left=0.083, bottom=0.789, width=0.551, height=0.0251),
+        line(number, left=0.494, bottom=0.039, width=0.021, height=0.0116),
+    ]
+
+
 LABELS = column("Start", "Middle", "End", "Step", pitch=0.2)
 PROSE = column(*["the quick brown fox jumps over the lazy dog again"] * 6)
 SCHEDULE = [Table((("Day", "Class"), ("Mon", "Ballet")))]

@@ -2,7 +2,7 @@ import unittest
 
 from doc2md.layout import reflow, rejoin_wrapped_words, vocabulary
 from doc2md.model import Table
-from tests.support import column, line
+from tests.support import column, line, report_page
 
 
 class Paragraphs(unittest.TestCase):
@@ -47,6 +47,21 @@ class Headings(unittest.TestCase):
 
     def test_slightly_taller_body_text_is_not_one(self):
         self.assertNotIn("##", self.under(line("Attitudes of the head", bottom=0.90, width=0.12, height=0.015)))
+
+    def test_a_title_on_a_page_of_few_lines(self):
+        _, *body, _ = report_page()
+        for lines in (report_page(), body):
+            self.assertIn("## Results by region\n\nRevenue rose", reflow(lines))
+
+    def test_a_large_label_over_other_labels_is_not_one(self):
+        label = line("MatMul", bottom=0.60, width=0.09, height=0.015)
+        labels = column("SoftMax", "Scale", top=0.56, pitch=0.04, width=0.06)
+        self.assertNotIn("##", reflow([*column(*["a line of body text"] * 6), label, *labels]))
+
+    def test_a_large_line_close_to_the_next_is_not_one(self):
+        body = column(*["a full line of body text on the page"] * 4)
+        opening = line("Wide opening words", bottom=0.92, width=0.30, height=0.015)
+        self.assertNotIn("##", reflow([opening, *body]))
 
 
 class Lists(unittest.TestCase):
