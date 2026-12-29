@@ -11,7 +11,7 @@ struct Doc2mdApp: App {
         .defaultSize(width: 520, height: 380)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New from Clipboard") { delegate.conversions.addClipboard() }.keyboardShortcut("n")
+                Button("Convert from Clipboard") { delegate.conversions.addClipboard() }.keyboardShortcut("n")
                 Button("Add Files or Folders…") { delegate.conversions.isChoosing = true }.keyboardShortcut("o")
             }
         }

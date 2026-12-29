@@ -75,7 +75,7 @@ struct DiagramSettings: View {
                 Picker("Service", selection: choice) {
                     ForEach(Service.known, id: \.choice) { Text($0.name).tag($0.choice) }
                     Divider()
-                    Text("Another, or on this Mac").tag(own)
+                    Text("Another service, or on this Mac").tag(own)
                 }
                 if !service.isKnown {
                     LabeledContent("Address") {
@@ -85,7 +85,7 @@ struct DiagramSettings: View {
                             .frame(width: 280)
                     }
                 }
-                LabeledContent(service.isKnown ? "API key" : "API key, if it needs one") {
+                LabeledContent(service.isKnown ? "API key" : "API key (optional)") {
                     SecureField("API key", text: $store.apiKey, prompt: Text("Paste key"))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)

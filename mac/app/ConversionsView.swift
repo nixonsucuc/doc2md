@@ -16,7 +16,7 @@ struct ConversionsView: View {
                     Button("Choose Files…") { conversions.isChoosing = true }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
-                    Button("New from Clipboard") { conversions.addClipboard() }
+                    Button("Convert from Clipboard") { conversions.addClipboard() }
                         .buttonStyle(.link)
                 }
             } else {
@@ -61,7 +61,7 @@ struct ConversionsView: View {
             ToolbarItemGroup {
                 if conversions.converted.count > 1 {
                     Button(conversions.wasCopied ? "Copied" : "Copy All") { Task { await conversions.copyAll() } }
-                        .help("Copy every converted file as one text, each marked with its name")
+                        .help("Copy all converted files together, with each filename marked")
                 }
                 if conversions.hasFinishedJobs {
                     Button("Clear") { conversions.clear() }.help("Clear finished files from this list")
@@ -173,7 +173,7 @@ struct JobRow: View {
     private func cost(of outcome: Outcome) -> String {
         let share = Double(outcome.undescribedTokens) / Double(max(outcome.dailyBudget, 1))
         return "\(counted(outcome.diagramsUndescribed, "diagram")) left as \(outcome.diagramsUndescribed == 1 ? "an image" : "images"). "
-            + "Describing takes about \(outcome.undescribedTokens.formatted()) tokens, "
+            + "Describing \(outcome.diagramsUndescribed == 1 ? "it" : "them") takes about \(outcome.undescribedTokens.formatted()) tokens, "
             + "\(share.formatted(.percent.precision(.fractionLength(0)))) of your daily limit."
     }
 
