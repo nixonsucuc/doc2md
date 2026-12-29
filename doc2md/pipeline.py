@@ -100,8 +100,8 @@ def convert(
     if source.suffix.lower() not in SUPPORTED:
         raise ConversionError(f"doc2md does not convert {source.suffix or 'files without an extension'}")
 
-    destination = destination_for(source, output, settings)
-    if destination.markdown.resolve() == source:
+    destination = destination_for(source, output and output.resolve(), settings)
+    if destination.markdown == source:
         raise ConversionError("the output would overwrite the source")
     images = ImageFolder(destination.images)
 
@@ -121,8 +121,7 @@ def convert(
 
     warnings = [*document.warnings]
     if outcome.undescribed:
-        explanation = vision.EXPLANATIONS[outcome.reason]
-        warnings.append(f"{outcome.undescribed} diagram(s) not described: {explanation}")
+        warnings.append(f"{outcome.undescribed} diagram(s) not described: {outcome.explanation}")
 
     result = Result(
         source=str(source),

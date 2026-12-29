@@ -69,5 +69,6 @@ class Describing(Isolated):
         self.gemini.side_effect = [("## Flow", 2000), RuntimeError("quota"), ("", 500)]
         result, markdown = self.convert(self.source)
         self.assertEqual((result.diagrams_undescribed, result.undescribed_reason), (2, "failed"))
+        self.assertIn("quota", result.warnings[0])
         self.assertEqual(self.spent(), 2500)
         self.assertEqual(markdown.count("**Text in image:**"), 2)

@@ -12,6 +12,8 @@ from .settings import Settings
 
 logger = logging.getLogger("doc2md")
 
+ERROR_MAX_LENGTH = 200
+
 PROMPT = (
     "Describe this diagram, infographic, flowchart, or concept map in concise "
     "Markdown. Preserve ALL relationships, hierarchy, labels, and data values. "
@@ -36,7 +38,7 @@ EXPLANATIONS = {
     Unsent.APPROVAL: "that many needs your approval (--vision-ok)",
     Unsent.CAP: "the per-document cap was reached",
     Unsent.BUDGET: "today's token budget is spent",
-    Unsent.FAILED: "the vision model returned nothing",
+    Unsent.FAILED: "Gemini did not answer",
 }
 
 
@@ -46,7 +48,12 @@ class VisionOutcome:
     reused: int = 0
     undescribed: int = 0
     reason: Unsent | None = None
+    error: str = ""
     tokens: int = 0
+
+    @property
+    def explanation(self) -> str:
+        return EXPLANATIONS[self.reason] + (f" ({self.error})" if self.error else "")
 
 
 class Ledger:
@@ -99,8 +106,8 @@ def ask_gemini(image: Path, model: str, api_key: str) -> tuple[str, int]:
     from google import genai
     from PIL import Image
 
-    with Image.open(image) as opened:
-        response = genai.Client(api_key=api_key).models.generate_content(
+    with genai.Client(api_key=api_key) as client, Image.open(image) as opened:
+        response = client.models.generate_content(
             model=model, contents=[PROMPT, opened]
         )
     usage = response.usage_metadata
@@ -136,7 +143,7 @@ def describe(figures: list[Figure], settings: Settings, *, enabled: bool, approv
         try:
             figure.description, tokens = ask_gemini(figure.path, settings.vision_model, api_key)
         except Exception as error:
-            logger.warning(f"Gemini failed on {figure.path.name}: {error}")
+            outcome.error = str(error)[:ERROR_MAX_LENGTH]
             continue
         ledger.record(tokens)
         outcome.tokens += tokens

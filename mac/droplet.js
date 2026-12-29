@@ -26,6 +26,8 @@ function openDocuments(documents) {
     const described = convertAll(held.map(result => result.source), "Describing diagrams…", "--vision-ok")
     for (const result of described) results[results.findIndex(({ source }) => source === result.source)] = result
   }
+  Progress.description = "Done"
+  Progress.additionalDescription = ""
   report(results)
 }
 
