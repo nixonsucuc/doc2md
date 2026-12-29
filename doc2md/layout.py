@@ -1,6 +1,8 @@
+import math
 import re
 import statistics
 from dataclasses import dataclass
+from itertools import accumulate
 
 from .model import Line, Reading, Table
 
@@ -44,6 +46,16 @@ def reads_like_heading(text: str) -> bool:
     )
 
 
+def typical(measures: list[float], texts: list[str]) -> float:
+    ordered = sorted(zip(measures, map(len, texts)))
+    characters = list(accumulate(length for _, length in ordered))
+    return next((measure for (measure, _), passed in zip(ordered, characters) if passed * 2 > characters[-1]), 0.0)
+
+
+def letter_size(line: Line) -> float:
+    return math.sqrt(line.height * line.width / len(line.text))
+
+
 def render_table(table: Table) -> str:
     width = max(len(row) for row in table.rows)
     rows = [
@@ -62,10 +74,14 @@ def reflow(reading: Reading) -> str:
 
     line_height = statistics.median(line.height for line in lines) if lines else 0.0
     line_width = statistics.median(line.width for line in lines) if lines else 0.0
+    texts = [line.text for line in lines]
+    full_width = HEADING_MAX_WIDTH * typical([line.width for line in lines], texts)
+    title_size = HEADING_HEIGHT * typical([letter_size(line) for line in lines], texts)
     drops = [above.bottom - line.bottom for above, line in zip(lines, lines[1:])]
     pitches = [drop for drop in drops if 0 < drop < MAX_PITCH_IN_LINE_HEIGHTS * line_height]
     pitch = statistics.median(pitches) if pitches else USUAL_PITCH_IN_LINE_HEIGHTS * line_height
     paragraph_gap = PARAGRAPH_GAP * pitch
+    title_gap = PARAGRAPH_GAP * typical(pitches, [text for text, drop in zip(texts, drops) if drop in pitches])
 
     blocks: list[Block] = []
     current: Block | None = None
@@ -94,14 +110,20 @@ def reflow(reading: Reading) -> str:
         isolated_above = starts_run or new_column or separated or indented
         gap_below = item.bottom - below.bottom if isinstance(below, Line) else 1.0
         isolated_below = gap_below > paragraph_gap or gap_below < 0
+        stands_over_text = isinstance(below, Line) and gap_below > title_gap and below.width > full_width
 
         is_heading = (
             not marker
             and not same_row
             and reads_like_heading(text)
-            and item.width < HEADING_MAX_WIDTH * line_width
             and isolated_above
-            and (item.height > HEADING_HEIGHT * line_height or (text.isupper() and isolated_below))
+            and (
+                (
+                    item.width < HEADING_MAX_WIDTH * line_width
+                    and (item.height > HEADING_HEIGHT * line_height or (text.isupper() and isolated_below))
+                )
+                or (item.width < full_width and stands_over_text and letter_size(item) > title_size)
+            )
         )
 
         if is_heading:

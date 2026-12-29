@@ -24,6 +24,15 @@ PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/downlo
 PYTHON_SHA256="d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/../pyproject.toml")"
 APP="$WORK/doc2md.app"
+PYMUPDF_VERSION=2.3
+PYMUPDF_MODELS=(layout_rf2.4.1+imf1.onnx layout_rf2.4.1+imf1.yaml feature_imf1.onnx table_grid_model_v4_ep.onnx)
+UNUSED_PACKAGES=(pip magika networkx protobuf flatbuffers)
+UNUSED_FILES=(
+  onnxruntime/{backend,datasets,quantization,tools,transformers} onnxruntime/capi/libonnxruntime.*.dylib
+  numpy/{f2py,typing,random,ma,polynomial,fft,testing}
+  pymupdf/{mupdf-devel,_tgif.so} pymupdf4llm-*.dist-info pymupdf_layout-*.dist-info
+  lxml/includes
+)
 
 make_icon() {
   local iconset="$WORK/icon.iconset"
@@ -57,8 +66,13 @@ build_app() {
   set_plist "$app" CFBundleVersion -string "$VERSION"
   set_plist "$app" LSMinimumSystemVersion -string 26.0
   set_plist "$app" NSHighResolutionCapable -bool true
+  set_plist "$app" NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}'
   set_plist "$app" CFBundleDocumentTypes -json \
-    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item"]}]'
+    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item","public.folder"]}]'
+  set_plist "$app" NSServices -json '[
+    {"NSMenuItem":{"default":"Convert to Markdown"},"NSMessage":"convertFiles","NSPortName":"doc2md","NSSendFileTypes":["public.item","public.folder"],"NSRequiredContext":{}},
+    {"NSMenuItem":{"default":"Copy as Markdown"},"NSMessage":"copyAsMarkdown","NSPortName":"doc2md","NSSendTypes":["public.html","public.rtf","public.utf8-plain-text"],"NSRequiredContext":{}}
+  ]'
 }
 
 write_launcher() {
@@ -71,15 +85,87 @@ sign() {
   log="$(codesign --force --sign - "$@" 2>&1)" || fail "$log"
 }
 
+convert_sample() {
+  local attempt
+  mkdir -p "$1"
+  for attempt in 1 2 3 4 5; do
+    env -i HOME="$1" TMPDIR="$1" PATH=/usr/bin:/bin sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+      "$APP/Contents/Resources/doc2md" --no-vision "$HERE/../tests/sample.pdf" >/dev/null
+    grep -q 'Could not read text' "$1/Downloads/doc2md/sample/sample.md" || return 0
+    echo "Apple Vision is not ready for a new helper yet (attempt $attempt of 5)."
+  done
+  fail "Apple Vision could not read the picture in the sample PDF."
+}
+
 check_standalone() {
-  local home="$WORK/empty-home" sample="$WORK/sample.pdf"
-  mkdir -p "$home"
-  (cd "$HERE/.." && "$APP/Contents/Resources/python/bin/python3" -B -c "import sys, pathlib; from tests import fixtures; fixtures.illustrated_pdf(pathlib.Path(sys.argv[1]))" "$sample")
-  env -i HOME="$home" TMPDIR="$home" PATH=/usr/bin:/bin "$APP/Contents/Resources/doc2md" --no-vision "$sample" >/dev/null
-  grep -q 'Quarterly report' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read a sample PDF."
-  grep -q 'INVOICE 4250' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read the text inside a picture."
+  local home="$WORK/empty-home"
+  local markdown="$home/Downloads/doc2md/sample/sample.md"
+  convert_sample "$home"
+  grep -q 'Quarterly report' "$markdown" || fail "The packaged app did not read a sample PDF."
+  grep -q 'INVOICE 4250' "$markdown" || fail "The packaged app did not read the text inside a picture."
+  grep -qF '| North | 1,204 | 1,377 |' "$markdown" || fail "The packaged app did not keep a PDF table as a table."
+  diff -r -x report.json "$WORK/full-home/Downloads" "$home/Downloads" || fail "Removing unused files changed the Markdown. Update the lists at the top of mac/build.sh."
   [ "$(ls -A "$home")" = Downloads ] || fail "Converting left extra files behind: $(ls -A "$home")"
   codesign --verify --deep --strict "$APP" || fail "The packaged app's signature broke after running."
+}
+
+remove() {
+  local pattern path
+  for pattern in "$@"; do
+    for path in $pattern; do
+      [ -e "$path" ] || fail "Nothing to remove at $path. A dependency changed: check what the app opens, then update the lists at the top of mac/build.sh."
+      rm -rf "$path"
+    done
+  done
+}
+
+remove_unused() {
+  local package file models=pymupdf/layout/resources/onnx
+  cd "$1"
+  [ -d "pymupdf-$PYMUPDF_VERSION.dist-info" ] || fail "The lists at the top of mac/build.sh were checked with PyMuPDF $PYMUPDF_VERSION. Check them again with $(ls -d pymupdf-*.dist-info)."
+  for file in "${PYMUPDF_MODELS[@]}"; do
+    [ -f "$models/$file" ] || fail "PyMuPDF no longer ships $file. Check which models it opens."
+  done
+  for file in "$models"/*; do
+    [[ " ${PYMUPDF_MODELS[*]} " == *" ${file##*/} "* ]] || rm "$file"
+  done
+  remove "${UNUSED_FILES[@]}"
+  for package in "${UNUSED_PACKAGES[@]}"; do
+    remove "$package-*.dist-info"
+    if [ "$package" = protobuf ]; then remove google; else remove "$package"; fi
+  done
+  find . -type d -name tests -prune -exec rm -rf {} +
+  find . \( -name '*.so' -o -name '*.dylib' \) -type f -print0 | while IFS= read -r -d '' file; do
+    strip -x -o "$WORK/stripped" "$file" 2>"$WORK/strip.log" || fail "$(cat "$WORK/strip.log")"
+    codesign --verify "$WORK/stripped" 2>/dev/null || sign "$WORK/stripped"
+    mv -f "$WORK/stripped" "$file"
+  done
+  cd - >/dev/null
+}
+
+collect_licenses() {
+  local library="$1" licenses="$APP/Contents/Resources/licenses" info name mupdf
+  mupdf="$(sed -n "s/^mupdf_version = '\(.*\)'/\1/p" "$library/site-packages/pymupdf/mupdf_info.py")"
+  [ -n "$mupdf" ] || fail "Could not read the MuPDF version."
+  mkdir -p "$licenses"
+  cp "$HERE/../LICENSE" "$licenses/doc2md.txt"
+  cp "$library/LICENSE.txt" "$licenses/python.txt"
+  for info in "$library"/site-packages/*.dist-info; do
+    name="$(basename "$info" .dist-info)"
+    mkdir "$licenses/$name"
+    cp -R "$HERE/licenses/${name%-*}"* "$library/site-packages/${name%-*}"/{LICENSE,ThirdPartyNotices.txt} "$info"/{licenses,LICEN[CS]E*,COPYING} "$licenses/$name/" 2>/dev/null || true
+    [ -n "$(ls -A "$licenses/$name")" ] || fail "No licence text for $name. Add it to mac/licenses."
+  done
+  cat > "$licenses/SOURCE.txt" <<END
+doc2md's own code is under the MIT License. This app also contains PyMuPDF and MuPDF, which are under the GNU Affero General Public License 3.0, so the app as a whole is distributed under that license.
+
+Source of this build:
+doc2md $VERSION, including mac/build.sh, which built this app: https://github.com/nixonsucuc/doc2md/tree/$(git -C "$HERE" rev-parse HEAD)$(git -C "$HERE" diff --quiet HEAD || echo " plus uncommitted changes")
+PyMuPDF $PYMUPDF_VERSION: https://github.com/pymupdf/PyMuPDF/tree/$PYMUPDF_VERSION
+MuPDF $mupdf: https://github.com/ArtifexSoftware/mupdf/tree/$mupdf
+PyMuPDF's layout code and models: https://github.com/ArtifexSoftware/pymupdf_layout/tree/$PYMUPDF_VERSION
+PyMuPDF's Markdown code: https://github.com/pymupdf/pymupdf4llm/tree/$PYMUPDF_VERSION
+END
 }
 
 install_here() {
@@ -100,21 +186,26 @@ package_standalone() {
   tar xzf "$WORK/python.tar.gz" -C "$resources"
   "$resources/python/bin/python3" -m pip install -q --disable-pip-version-check --no-compile "$HERE/.."
   local library="$resources/python/lib/python3.13"
-  rm -rf "$library"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$library"/site-packages/pip* "$resources"/python/{include,share} "$resources"/python/lib/{tcl*,tk*,itcl*,thread*,libtcl*,libtk*} "$library"/lib-dynload/_tkinter*
-  find "$resources/python/bin" ! -name 'python3*' ! -type d -delete
-  rm -rf "$library"/site-packages/pymupdf/{layout,mupdf-devel} "$library"/site-packages/doc2md-*/direct_url.json
-  find "$library/site-packages" -type d -name tests -prune -exec rm -rf {} +
+  rm -rf "$library"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$resources"/python/{include,share} "$resources"/python/lib/{tcl*,tk*,itcl*,thread*,libtcl*,libtk*} "$library"/lib-dynload/_tkinter*
+  find "$resources/python/bin" ! -name python3 ! -name python3.13 ! -type d -delete
+  rm -rf "$resources"/python/lib/{libpython*,pkgconfig} "$library"/site-packages/doc2md-*/direct_url.json
   "$resources/python/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$library" >/dev/null || true
   mv "$WORK/doc2md-ocr" "$APP/Contents/MacOS/doc2md-ocr"
   write_launcher 'here="$(cd "$(dirname "$0")" && pwd)"
 export DOC2MD_OCR="$here/../MacOS/doc2md-ocr"
 exec "$here/python/bin/python3" -I -B -m doc2md "$@"'
+  convert_sample "$WORK/full-home"
+  remove_unused "$library/site-packages"
+  collect_licenses "$library"
   sign --deep "$APP"
   check_standalone
   mkdir -p "$out"
-  rm -f "$out/doc2md-$VERSION.zip"
-  ditto -c -k --keepParent "$APP" "$out/doc2md-$VERSION.zip"
-  echo "Packaged $(du -sh "$APP" | cut -f1) app: $out/doc2md-$VERSION.zip ($(du -h "$out/doc2md-$VERSION.zip" | cut -f1))"
+  mkdir "$WORK/disk"
+  mv "$APP" "$WORK/disk/"
+  ln -s /Applications "$WORK/disk/Applications"
+  hdiutil create -quiet -srcfolder "$WORK/disk" -volname doc2md -format UDRO "$WORK/padded.dmg"
+  hdiutil convert -quiet "$WORK/padded.dmg" -format ULMO -ov -o "$out/doc2md-$VERSION.dmg"
+  echo "Packaged $(du -h "$out/doc2md-$VERSION.dmg" | cut -f1 | tr -d ' ') download: dist/doc2md-$VERSION.dmg"
 }
 
 make_icon

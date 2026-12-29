@@ -1,12 +1,9 @@
 import json
 from unittest import mock
 
-from doc2md import vision
-from doc2md.vision import Answer
+from doc2md.services import Answer
 from tests import fixtures
 from tests.support import LABELS, Isolated
-
-ASK_GEMINI = vision.ask_gemini
 
 
 class Describing(Isolated):
@@ -27,25 +24,25 @@ class Describing(Isolated):
     def test_diagrams_are_described_in_place_and_billed(self):
         result, markdown = self.convert(self.source)
         self.assertEqual((result.diagrams_described, result.tokens, self.spent()), (3, 6000, 6000))
-        self.assertEqual(markdown.count("<!-- diagram described by gemini-test -->\n\n## Flow"), 3)
+        self.assertEqual(markdown.count("<!-- diagram described by model-test -->\n\n## Flow"), 3)
 
     def test_a_second_run_pays_nothing(self):
         _, first = self.convert(self.source)
-        self.gemini.reset_mock()
+        self.service.reset_mock()
         result, second = self.convert(self.source, use_vision=False)
-        self.gemini.assert_not_called()
+        self.service.assert_not_called()
         self.assertEqual((result.diagrams_reused, result.tokens, second), (3, 0, first))
 
     def test_no_vision_sends_nothing_and_says_so(self):
         self.assertEqual(self.outcome(use_vision=False), (0, 3, "disabled"))
         self.configure(vision_enabled=False)
         self.assertEqual(self.outcome(), (0, 3, "disabled"))
-        self.gemini.assert_not_called()
+        self.service.assert_not_called()
 
     def test_no_key_sends_nothing_and_says_so(self):
         with mock.patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
             self.assertEqual(self.outcome(), (0, 3, "no_key"))
-        self.gemini.assert_not_called()
+        self.service.assert_not_called()
 
     def test_many_diagrams_wait_for_approval(self):
         self.configure(vision_warn_threshold=2)
@@ -65,13 +62,13 @@ class Describing(Isolated):
 
     def test_spending_stops_when_answers_cost_more_than_expected(self):
         self.configure(vision_daily_budget=14_000)
-        self.gemini.return_value = Answer("## Flow", 9000, "gemini-test")
+        self.service.return_value = Answer("## Flow", 9000, "model-test")
         self.assertEqual(self.outcome(), (1, 2, "budget"))
 
     def test_the_same_diagram_twice_is_paid_for_once(self):
         source = fixtures.repeated_diagram_pdf(self.tmp / "twice.pdf")
         result, markdown = self.convert(source)
-        self.gemini.assert_called_once()
+        self.service.assert_called_once()
         self.assertEqual((result.diagrams_described, result.diagrams_reused, result.diagrams_undescribed), (1, 1, 0))
         self.assertEqual(markdown.count("## Flow"), 2)
 
@@ -90,7 +87,7 @@ class Describing(Isolated):
         self.assertEqual(self.spent(), 6000)
 
     def test_one_failure_keeps_the_rest_and_the_ocr_text(self):
-        self.gemini.side_effect = [Answer("## Flow", 2000, "m"), RuntimeError("quota"), Answer("", 500, "m")]
+        self.service.side_effect = [Answer("## Flow", 2000, "m"), Answer(problem="quota"), Answer("", 500, "m")]
         result, markdown = self.convert(self.source)
         self.assertEqual((result.diagrams_undescribed, result.undescribed_reason), (2, "failed"))
         self.assertIn("quota", result.warnings[0])
@@ -98,30 +95,30 @@ class Describing(Isolated):
         self.assertEqual(markdown.count("**Text in image:**"), 2)
 
     def test_two_failures_in_a_row_stop_the_rest(self):
-        self.gemini.side_effect = RuntimeError("model retired")
+        self.service.return_value = Answer(problem="model retired")
         self.assertEqual(self.outcome(), (0, 3, "failed"))
-        self.assertEqual(self.gemini.call_count, 2)
+        self.assertEqual(self.service.call_count, 2)
 
     def test_empty_answers_count_as_failures_and_say_why(self):
-        self.gemini.return_value = Answer(problem="backend overload")
+        self.service.return_value = Answer(problem="backend overload")
         result, _ = self.convert(self.source)
-        self.assertEqual(self.gemini.call_count, 2)
+        self.assertEqual(self.service.call_count, 2)
         self.assertIn("backend overload", result.warnings[0])
 
     def test_answers_without_a_cost_do_not_lower_the_estimate(self):
         before, _ = self.convert(self.source, use_vision=False)
-        self.gemini.return_value = Answer(problem="backend overload")
+        self.service.return_value = Answer(problem="backend overload")
         after, _ = self.convert(self.source)
         self.assertEqual(after.undescribed_tokens, before.undescribed_tokens)
 
     def test_a_past_failure_is_not_blamed_for_the_cap(self):
         self.configure(vision_hard_cap=2)
-        self.gemini.side_effect = [RuntimeError("busy"), Answer("## Flow", 2000, "m")]
+        self.service.side_effect = [Answer(problem="busy"), Answer("## Flow", 2000, "m")]
         result, _ = self.convert(self.source)
         self.assertEqual(result.warnings, ["2 diagrams not described: document limit reached; run again to describe the rest"])
 
     def test_the_estimate_follows_what_diagrams_really_cost(self):
-        self.gemini.return_value = Answer("## Flow", 20_000, "m")
+        self.service.return_value = Answer("## Flow", 20_000, "m")
         self.convert(self.source)
         source = fixtures.html(self.tmp / "new.html", f'<img src="{fixtures.data_uri(fixtures.text_image("new"))}">')
         result, _ = self.convert(source, use_vision=False)
@@ -131,32 +128,24 @@ class Describing(Isolated):
         with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "  "}):
             self.assertEqual(self.outcome(), (0, 3, "no_key"))
 
+    def test_a_service_reads_only_its_own_key(self):
+        self.configure(vision_service="openrouter")
+        self.assertEqual(self.outcome(), (0, 3, "no_key"))
+        with mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": "sk-or"}):
+            self.assertEqual(self.outcome(), (3, 0, None))
+        service, model, *_ = self.service.call_args.args
+        self.assertEqual((service.name, service.key_variable), ("OpenRouter", "OPENROUTER_API_KEY"))
+        self.assertIn("latest", model)
 
-class Request(Isolated):
-    def send(self, image_name="diagram.png"):
-        path = self.save(image_name, fixtures.flowchart())
-        with mock.patch("google.genai.Client") as client:
-            create = client.return_value.__enter__.return_value.interactions.create
-            create.return_value = mock.Mock(output_text=" ## Flow\n", usage=mock.Mock(total_tokens=1500), model="gemini-x-9", errors=None)
-            answer = ASK_GEMINI(path, "gemini-latest", "key")
-        return answer, create.call_args.kwargs
+    def test_a_service_of_your_own_needs_a_model_but_no_key(self):
+        self.configure(vision_service="http://localhost:11434/v1/")
+        self.assertEqual(self.outcome(), (0, 3, "no_model"))
+        self.configure(vision_model="llava")
+        self.assertEqual(self.outcome(), (3, 0, None))
+        self.assertEqual(self.service.call_args.args[0].address, "http://localhost:11434/v1")
 
-    def test_google_is_told_not_to_store_it(self):
-        self.assertIs(self.send()[1]["store"], False)
-
-    def test_the_answer_names_the_model_that_wrote_it(self):
-        self.assertEqual(self.send()[0], Answer("## Flow", 1500, "gemini-x-9"))
-
-    def test_formats_gemini_does_not_read_are_sent_as_png(self):
-        for name, mime_type in (("a.png", "image/png"), ("a.webp", "image/webp"), ("a.bmp", "image/png")):
-            self.assertEqual(self.send(name)[1]["input"][1]["mime_type"], mime_type)
-
-    def test_errors_are_reduced_to_what_google_said(self):
-        error = RuntimeError("Error code: 404 - {...}")
-        error.body = {"error": {"message": "Model 'old' not found."}}
-        self.assertEqual(vision.explain(error), "Model 'old' not found.")
-        error.body = [error.body]
-        self.assertEqual(vision.explain(error), "Model 'old' not found.")
-        self.assertEqual(vision.explain(RuntimeError("no network")), "no network")
-        error.body = {"error": {"message": None}}
-        self.assertEqual(vision.explain(error), "Error code: 404 - {...}")
+    def test_nothing_is_sent_to_an_address_that_is_not_safe(self):
+        for address in ("http://example.com/v1", "http://8.8.8.8/v1", "gogle", "ftp://localhost/v1", "http://[bad", ""):
+            self.configure(vision_service=address, vision_model="m")
+            self.assertEqual(self.outcome(), (0, 3, "unsafe"), address)
+        self.service.assert_not_called()

@@ -2,8 +2,10 @@ import io
 import json
 import logging
 import os
+import select
 import shutil
 import subprocess
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from pathlib import Path
@@ -16,6 +18,8 @@ logger = logging.getLogger("doc2md")
 
 APPLE_VISION = Path(os.environ.get("DOC2MD_OCR") or Path.home() / ".local" / "bin" / "doc2md-ocr")
 APPLE_VISION_TIMEOUT = 300
+APPLE_VISION_PREPARATION_TIMEOUT = 1800
+APPLE_VISION_USUAL_WAIT = 10
 APPLE_VISION_BATCH = 16
 CYRILLIC_LANGUAGES = {"bul", "rus", "srp", "ukr"}
 LATIN_LOOKALIKES = str.maketrans("АВЕЗКМНОРСТХаеорсух", "ABE3KMHOPCTXaeopcyx")
@@ -24,11 +28,22 @@ TESSERACT_TIMEOUT = 120
 TESSERACT_MIN_SHORT_SIDE = 1000
 TESSERACT_MAX_UPSCALE = 3
 
+OnPreparing = Callable[[bool], None]
 
-def read_images(paths: list[Path], engine: str, languages: str) -> dict[Path, Reading]:
+
+def ignore(preparing: bool) -> None:
+    pass
+
+
+def read_images(
+    paths: list[Path], engine: str, languages: str, on_preparing: OnPreparing = ignore,
+) -> dict[Path, Reading]:
     readings: dict[Path, Reading] = {}
     if engine != "tesseract" and os.access(APPLE_VISION, os.X_OK):
-        readings = read_with_apple_vision(paths, languages)
+        readings = read_with_apple_vision(paths, languages, on_preparing)
+        refused = [path for path in paths if path not in readings]
+        if refused:
+            readings |= read_with_apple_vision(refused, languages, ignore)
     unread = [path for path in paths if not readings.get(path)]
     if unread and engine != "vision" and shutil.which("tesseract"):
         readings |= read_with_tesseract(unread, languages)
@@ -41,7 +56,7 @@ def available(engine: str) -> bool:
     return has_apple_vision or has_tesseract
 
 
-def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Reading]:
+def read_with_apple_vision(paths: list[Path], languages: str, on_preparing: OnPreparing) -> dict[Path, Reading]:
     readings = {}
     repairs = str.maketrans(BROKEN_HYPHEN)
     if not CYRILLIC_LANGUAGES & set(languages.split("+")):
@@ -49,10 +64,7 @@ def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Read
     for start in range(0, len(paths), APPLE_VISION_BATCH):
         batch = paths[start:start + APPLE_VISION_BATCH]
         try:
-            process = subprocess.run(
-                [APPLE_VISION, languages, *batch],
-                capture_output=True, text=True, timeout=APPLE_VISION_TIMEOUT,
-            )
+            process = run_apple_vision([languages, *batch], ignore if readings else on_preparing)
             for output in process.stdout.splitlines():
                 page = json.loads(output.translate(repairs))
                 readings[batch[page["index"]]] = weave(page["lines"], page["tables"])
@@ -64,6 +76,25 @@ def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Read
             break
         logger.info(f"  Read {start + len(batch)} of {len(paths)} images")
     return readings
+
+
+def run_apple_vision(arguments: list[str | Path], on_preparing: OnPreparing) -> subprocess.CompletedProcess[str]:
+    command = [APPLE_VISION, *arguments]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try:
+            if not has_output(process, within=APPLE_VISION_USUAL_WAIT):
+                on_preparing(True)
+                has_output(process, within=APPLE_VISION_PREPARATION_TIMEOUT)
+                on_preparing(False)
+            output, complaints = process.communicate(timeout=APPLE_VISION_TIMEOUT)
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, output, complaints)
+
+
+def has_output(process: subprocess.Popen, within: float) -> bool:
+    return bool(select.select([process.stdout], [], [], within)[0])
 
 
 def weave(lines: list[dict], tables: list[dict]) -> Reading:

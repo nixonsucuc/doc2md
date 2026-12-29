@@ -13,6 +13,9 @@ from .settings import Settings
 from .sources import SUPPORTED, read_document
 
 
+CHARACTERS_PER_TOKEN = 3.6
+
+
 class ConversionError(Exception):
     pass
 
@@ -42,6 +45,7 @@ class Result:
     source: str
     markdown: str
     pages: int
+    length_in_tokens: int
     pages_read_by_ocr: int
     images: int
     diagrams_described: int
@@ -91,13 +95,15 @@ def convert(
     use_vision: bool = True,
     approve_vision: bool = False,
     keep_scans: bool = False,
+    as_scan: bool = False,
+    on_preparing: ocr.OnPreparing = ocr.ignore,
 ) -> Result:
     started = time.monotonic()
     settings = settings or Settings.load()
     source = source.resolve()
-    if not source.is_file():
-        raise ConversionError(f"Not a file ({source}). Check the path and try again.")
-    if source.suffix.lower() not in SUPPORTED:
+    if not source.exists():
+        raise ConversionError(f"Nothing at {source}. Check the path and try again.")
+    if source.is_file() and source.suffix.lower() not in SUPPORTED:
         raise ConversionError(
             f"Cannot convert {source.suffix or 'files without an extension'}. Export it as PDF or another supported format."
         )
@@ -110,13 +116,21 @@ def convert(
     with tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
         scans = images if keep_scans else ImageFolder(Path(scratch), linked=False)
         try:
-            document = read_document(source, images, scans)
+            document = read_document(source, images, scans, as_scan)
         except Exception as error:
             raise ConversionError(f"Could not read {source.name}: {error}") from error
         classify_figures(document)
-        read_figures(document, settings)
+        read_figures(document, settings, on_preparing)
         discard_decoration(document, images)
         diagrams = find_diagrams(document)
+        if not settings.send_pasted_pictures:
+            kept = [figure for figure in diagrams if figure.is_pasted]
+            diagrams = [figure for figure in diagrams if not figure.is_pasted]
+            if kept:
+                document.warnings.append(
+                    f"{counted(len(kept), 'pasted picture')} not described: pictures pasted into a PDF "
+                    "stay on this computer; allow them in Settings or with send_pasted_pictures"
+                )
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
         for _, pages in document.files:
             strip_furniture(pages)
@@ -133,6 +147,7 @@ def convert(
         source=str(source),
         markdown=str(destination.markdown),
         pages=len(document.pages),
+        length_in_tokens=round(len(markdown) / CHARACTERS_PER_TOKEN),
         pages_read_by_ocr=sum(figure.kind is Kind.SCAN for figure in document.figures),
         images=sum(figure.kind not in (Kind.SCAN, Kind.DECORATION) for figure in document.figures),
         diagrams_described=outcome.described,
@@ -159,15 +174,19 @@ def classify_figures(document: Document) -> None:
             pixels = classify.measure(figure.path)
             figure.edge_density = pixels.edges
             figure.kind = classify.classify(pixels)
+            if figure.is_read and figure.kind is Kind.DECORATION:
+                figure.kind = Kind.TEXT
             if figure is page.facsimile and figure.kind is not Kind.PHOTO:
                 figure.kind = Kind.TEXT
 
 
-def read_figures(document: Document, settings: Settings) -> None:
+def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPreparing) -> None:
     readable = [
         figure for page in document.pages for figure in page.all_figures
-        if figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
-        or (figure is page.facsimile and figure.kind is Kind.PHOTO)
+        if not figure.is_read and (
+            figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
+            or (figure is page.facsimile and figure.kind is Kind.PHOTO)
+        )
     ]
     if not readable:
         return
@@ -178,12 +197,12 @@ def read_figures(document: Document, settings: Settings) -> None:
         return
 
     readings = ocr.read_images(
-        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages
+        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, on_preparing
     )
     failed = 0
     for figure in readable:
         was_read = figure.path in readings
-        figure.reading = readings.get(figure.path, [])
+        figure.reading = readings.get(figure.path) or figure.reading
         if figure.kind is Kind.FLAT_ART:
             figure.kind = Kind.DECORATION if was_read and not figure.reading else Kind.TEXT
         failed += not was_read and figure.kind is not Kind.SCAN

@@ -52,6 +52,41 @@ class AppleVisionHelper(Isolated):
             self.assertEqual(ocr.read_images([Path("a.png")], "vision", "eng"), {})
         self.assertIn("no such image", logs.output[0])
 
+    def announcements(self, script, pages=1):
+        binary = self.tmp / "helper"
+        binary.write_text(f"#!/bin/sh\n{script}\n")
+        binary.chmod(0o755)
+        paths, heard = [Path(f"{number}.png") for number in range(pages)], []
+        with mock.patch.multiple(ocr, APPLE_VISION=binary, APPLE_VISION_USUAL_WAIT=1, APPLE_VISION_TIMEOUT=1.5):
+            return heard, ocr.read_images(paths, "vision", "eng", heard.append)
+
+    def test_a_long_silence_before_the_first_page_is_announced_and_never_cut_off(self):
+        heard, readings = self.announcements(f"sleep 2; echo '{json.dumps(self.page())}'")
+        self.assertEqual((heard, readings), ([True, False], {Path("0.png"): []}))
+
+    def test_a_quick_scan_announces_nothing(self):
+        heard, readings = self.announcements(f"echo '{json.dumps(self.page())}'")
+        self.assertEqual((heard, readings), ([], {Path("0.png"): []}))
+
+    def test_a_slow_page_after_the_first_batch_announces_nothing(self):
+        later = f'case "$*" in *" 0.png"*) ;; *) sleep 1.3 ;; esac; echo \'{json.dumps(self.page())}\''
+        heard, readings = self.announcements(later, pages=ocr.APPLE_VISION_BATCH + 1)
+        self.assertEqual(heard, [])
+        self.assertIn(Path(f"{ocr.APPLE_VISION_BATCH}.png"), readings)
+
+    def test_a_helper_stuck_after_its_first_page_is_stopped(self):
+        with self.assertLogs("doc2md", "WARNING") as logs:
+            heard, _ = self.announcements(f"echo '{json.dumps(self.page())}'; exec sleep 30")
+        self.assertEqual(heard, [])
+        self.assertIn("timed out", logs.output[0])
+
+    def test_an_image_refused_once_is_tried_again(self):
+        page = json.dumps(self.page(("kept", [0, 0, 1, 1])))
+        script = f"case \"$*\" in *' 0.png'*) echo '{page}'; echo '1.png: busy' >&2 ;; *) echo '{page}' ;; esac"
+        with self.assertLogs("doc2md", "WARNING"):
+            _, readings = self.announcements(script, pages=2)
+        self.assertEqual([reading[0].text for reading in readings.values()], ["kept", "kept"])
+
     def test_cyrillic_lookalikes_are_latin_unless_cyrillic_was_asked_for(self):
         page = self.page(("А6 НЗ", [0, 0, 1, 1]))
         self.assertEqual(self.read(page)[0].text, "A6 H3")

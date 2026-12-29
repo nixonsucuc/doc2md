@@ -1,0 +1,2 @@
+cobble, by Michael Williamson. Its package names the BSD License and includes no licence text.
+https://github.com/mwilliamson/python-cobble

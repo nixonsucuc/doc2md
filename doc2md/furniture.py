@@ -1,21 +1,19 @@
 import re
-import statistics
 from collections import Counter
 
-from .layout import HEADING_HEIGHT
+from .layout import SENTENCE_ENDINGS, typical
 from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
 MAX_WIDTH = 0.7
 MIN_PAGES = 3
+SENTENCE_MIN_WORDS = 5
 
 ROMAN = r"(?=[ivxlc]{2})c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
-NUMBER = rf"\d{{1,4}}|{ROMAN}"
+NUMBER = rf"[1-9]\d{{0,3}}|{ROMAN}"
 EDGE_NUMBER = re.compile(rf"^\W*({NUMBER})\b|\b({NUMBER})\W*$", re.IGNORECASE)
 VARIABLE_PART = re.compile(r"\d+|\b[ivxlcdm]{1,7}\b", re.IGNORECASE)
-BARE_NUMBER = re.compile(NUMBER, re.IGNORECASE)
-WORD = re.compile(r"[^\W_]+")
-TAG = re.compile(r"</?\w+>")
+MARKUP = re.compile(r"</?\w+>|[*_#`]+")
 ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
 
@@ -56,62 +54,79 @@ def in_margin(line: Line) -> bool:
     return not EDGE_BAND < line.bottom < 1 - EDGE_BAND
 
 
-def candidates(page: Page, index: int) -> list[tuple[str, Line]]:
-    if page.facsimile and page.facsimile.lines:
-        lines = page.facsimile.lines
-        measure = statistics.median(line.width for line in lines)
-        return [
-            (signature(line.text), line) for line in lines
-            if in_margin(line) and line.width < measure * MAX_WIDTH
-        ]
-    if not page.lines:
+def scanned_edges(page: Page) -> list[tuple[str, Line]]:
+    if not page.facsimile or not page.facsimile.lines:
         return []
-
-    body_height = statistics.median_low(line.height for line in page.lines)
-    found = [
-        (signature(line.text), line) for line in page.lines
-        if in_margin(line) and line.height < body_height * HEADING_HEIGHT
-    ]
-    for outermost in (max(page.lines, key=lambda line: line.bottom), min(page.lines, key=lambda line: line.bottom)):
-        if not in_margin(outermost) and BARE_NUMBER.fullmatch(outermost.text):
-            found.append((f"page{numeric(outermost.text) - index}", outermost))
-    return found
+    lines = page.facsimile.lines
+    measure = typical([line.width for line in lines], [line.text for line in lines])
+    return [(line.text, line) for line in lines if in_margin(line) and line.width < measure * MAX_WIDTH]
 
 
-def words_in(*texts: str) -> Counter[str]:
-    return Counter(word for text in texts for word in WORD.findall(TAG.sub("", text.lower())))
+def plain(markdown: str) -> str:
+    return " ".join(MARKUP.sub("", markdown).split())
 
 
-def without_edges(page: Page, furniture: list[Line]) -> str:
-    body = [line.text for line in page.lines if line not in furniture]
-    surplus = words_in(page.text) - words_in(*body)
-    lines = page.text.strip().splitlines()
-    for edge, half in ((0, [line for line in furniture if line.bottom >= 0.5]),
-                       (-1, [line for line in furniture if line.bottom < 0.5])):
-        removable = words_in(*(line.text for line in half)) & surplus
-        while lines:
-            words = words_in(lines[edge])
-            if lines[edge].strip() and not (words and words <= removable):
-                break
-            removable -= words
-            surplus -= words
-            lines.pop(edge)
-    return "\n".join(lines)
+def keys(text: str, index: int) -> set[str]:
+    number = "" if text.endswith(SENTENCE_ENDINGS) else page_number(text)
+    return {signature(text), f"page{numeric(number) - index}" if number else ""} - {""}
+
+
+def typed_keys(text: str, index: int) -> set[str]:
+    found = {literal(text)}
+    for number in re.finditer(r"\d+", text):
+        found.add(literal(f"{text[:number.start()]}#{int(number.group()) - index}#{text[number.end():]}"))
+    return (found | {key for key in keys(text, index) if key.startswith("page")}) - {""}
+
+
+def literal(text: str) -> str:
+    return re.sub(r"[^\w#-]+", "", text.lower())
+
+
+def is_sentence(text: str) -> bool:
+    return len(text.split()) >= SENTENCE_MIN_WORDS and text.endswith((".", "!", "?"))
+
+
+def wording(text: str) -> str:
+    return signature(text).replace("#", "")
+
+
+def label_openings(pages: list[Page]) -> None:
+    headers = Counter(heading for page in pages for heading in {wording(plain(text)) for text in page.header})
+    for page in pages:
+        opening, _, rest = page.text.partition("\n\n")
+        if not page.header and headers[wording(plain(opening))] >= MIN_PAGES:
+            page.header, page.text = [opening], rest
 
 
 def strip_furniture(pages: list[Page]) -> None:
     pages = [page for page in pages if page.unit is Unit.PAGE]
-    edges = [candidates(page, index) for index, page in enumerate(pages)]
-    appearances = Counter(key for found in edges for key in {key for key, _ in found})
-    running = {key for key, count in appearances.items() if key and count >= MIN_PAGES}
+    label_openings(pages)
+    edges = [
+        [*((text, line, keys(text, index)) for text, line in scanned_edges(page)),
+         *((plain(text), text, typed_keys(plain(text), index)) for text in (*page.header, *page.footer))]
+        for index, page in enumerate(pages)
+    ]
+    appearances = Counter(key for found in edges for key in set().union(*(known for _, _, known in found)))
+    running = {key for key, count in appearances.items() if count >= MIN_PAGES}
+    counts = {
+        key: keep_ascending([
+            next((page_number(text) for text, _, known in found if key in known), "") for found in edges
+        ])
+        for key in running
+    }
 
     numbers = []
-    for page, found in zip(pages, edges):
-        repeated = [line for key, line in found if key in running]
-        page.text = without_edges(page, repeated)
+    stated: set[str] = set()
+    for index, (page, found) in enumerate(zip(pages, edges)):
+        repeated = {key: edge for _, edge, known in found for key in known & running}
+        first_statements = [edge for text, edge, _ in found if is_sentence(text) and text not in stated]
+        stated |= {text for text, _, _ in found}
+        gone = [edge for edge in repeated.values() if edge not in first_statements]
+        page.header = [text for text in page.header if text not in gone]
+        page.footer = [text for text in page.footer if text not in gone]
         if page.facsimile:
-            page.facsimile.reading = [item for item in page.facsimile.reading if item not in repeated]
-        numbers.append(next(filter(None, (page_number(line.text) for line in repeated)), ""))
+            page.facsimile.reading = [item for item in page.facsimile.reading if item not in gone]
+        numbers.append(next(filter(None, (counts[key][index] for key in repeated)), ""))
 
     for page, number in zip(pages, keep_ascending(numbers)):
         page.printed_number = number

@@ -4,7 +4,7 @@ from pathlib import Path
 from doc2md.furniture import strip_furniture
 from doc2md.layout import reflow
 from doc2md.model import Figure, Kind, Page, Unit
-from tests.support import column, line
+from tests.support import column, line, report_page
 
 
 def scan(*edges, body="body text of this page"):
@@ -12,17 +12,16 @@ def scan(*edges, body="body text of this page"):
     return Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=reading), unit=Unit.PAGE)
 
 
-def typed(*lines):
-    return Page(
-        text="\n\n".join(text for text, *_ in lines),
-        lines=[line(text, bottom=bottom, height=height[0] if height else 0.013) for text, bottom, *height in lines],
-        unit=Unit.PAGE,
-    )
+def typed(body, header=(), footer=()):
+    return Page(text=body, header=list(header), footer=list(footer), unit=Unit.PAGE)
 
 
 def strip(pages):
     strip_furniture(pages)
-    return [(page.printed_number, page.text or reflow(page.facsimile.reading)) for page in pages]
+    return [
+        (page.printed_number, reflow(page.facsimile.reading) if page.facsimile else "\n\n".join([*page.header, page.text, *page.footer]))
+        for page in pages
+    ]
 
 
 class ScannedPages(unittest.TestCase):
@@ -45,6 +44,16 @@ class ScannedPages(unittest.TestCase):
         pages = [scan("Overview", body="Overview") for _ in range(3)]
         self.assertEqual(strip(pages)[0][1], "Overview")
 
+    def test_a_header_on_a_page_of_few_lines_goes_and_its_year_is_not_the_page_number(self):
+        pages = [
+            Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=report_page(number=number)), unit=Unit.PAGE)
+            for number in ("41", "42", "43")
+        ]
+        for (printed, text), number in zip(strip(pages), ("41", "42", "43")):
+            self.assertEqual(printed, number)
+            self.assertTrue(text.startswith("## Results by region\n\nRevenue rose"))
+            self.assertTrue(text.endswith("for most of it."))
+
 
 class PrintedNumbers(unittest.TestCase):
     def numbers(self, *printed):
@@ -64,41 +73,52 @@ class PrintedNumbers(unittest.TestCase):
 
 
 class TextPages(unittest.TestCase):
-    def test_repeated_first_and_last_lines_go(self):
-        pages = [
-            typed(("Annual Review", 0.96), (f"Body {name}", 0.8), (str(number), 0.04))
-            for name, number in (("a", 7), ("b", 8), ("c", 9))
-        ]
+    def test_repeated_headers_and_footers_go(self):
+        pages = [typed(f"Body {name}", ["Annual Review"], [str(number)]) for name, number in (("a", 7), ("b", 8), ("c", 9))]
         self.assertEqual(strip(pages), [("7", "Body a"), ("8", "Body b"), ("9", "Body c")])
 
-    def test_a_page_number_above_the_margin_goes_only_if_it_counts_pages(self):
-        for step, expected in ((1, ["", "", ""]), (100, ["100", "200", "300"])):
-            pages = [typed(("Body", 0.8), (str(number * step), 0.11)) for number in (1, 2, 3)]
-            self.assertEqual([text.removeprefix("Body").strip() for _, text in strip(pages)], expected)
+    def test_a_header_that_changes_goes_when_its_number_counts_the_pages(self):
+        pages = [typed("Body", [f"{number} {section}"]) for number, section in ((40, "Assets"), (41, "Loans"), (42, "Notes"))]
+        self.assertEqual(strip(pages), [("40", "Body"), ("41", "Body"), ("42", "Body")])
 
-    def test_numbered_chapters_and_totals_stay(self):
-        pages = [
-            typed((f"Chapter {number}", 0.93, 0.03), ("Body", 0.8), ("Body", 0.7), (f"Total {number}00", 0.6))
-            for number in (1, 2, 3, 4)
-        ]
-        self.assertEqual(strip(pages)[2], ("", "Chapter 3\n\nBody\n\nBody\n\nTotal 300"))
+    def test_numbers_that_do_not_count_pages_stay(self):
+        pages = [typed("Body", footer=[f"Total {number}"]) for number in (300, 200, 100)]
+        self.assertEqual([printed for printed, _ in strip(pages)], ["", "", ""])
 
-    def test_a_header_the_parser_already_dropped_does_not_cost_a_heading(self):
-        pages = [typed(("Overview", 0.96), ("Overview", 0.8), ("Body", 0.7)) for _ in range(3)]
-        for page in pages:
-            page.text = "# Overview\n\nBody"
-        self.assertEqual(strip(pages)[0], ("", "# Overview\n\nBody"))
+    def test_a_header_seen_once_stays_in_its_place(self):
+        pages = [typed("Body", ["Table 4. Who qualifies"], ["9"]), typed("Body", footer=["10"]), typed("Body", footer=["11"])]
+        self.assertEqual(strip(pages)[0], ("9", "Table 4. Who qualifies\n\nBody"))
 
-    def test_a_footer_does_not_cost_a_heading_with_the_same_words(self):
-        pages = [typed(("Overview", 0.8, 0.03), ("Body", 0.7), ("Body", 0.6), ("Overview", 0.04)) for _ in range(3)]
-        self.assertEqual(strip(pages)[0][1], "Overview\n\nBody\n\nBody")
+    def test_a_year_in_the_header_does_not_hide_the_page_number(self):
+        pages = [typed("Body", ["Review 2025"], [str(number)]) for number in (7, 8, 9)]
+        self.assertEqual(strip(pages), [("7", "Body"), ("8", "Body"), ("9", "Body")])
 
-    def test_an_underlined_header_goes(self):
-        pages = [typed(("Form 9", 0.96), ("Body", 0.7)) for _ in range(3)]
-        for page in pages:
-            page.text = "<u>Form 9</u>\n\nBody"
+    def test_a_code_with_leading_zeros_is_not_a_page_number(self):
+        pages = [typed("Body", footer=[f"{number}"]) for number in ("0324", "0325", "0326")]
+        self.assertEqual([printed for printed, _ in strip(pages)], ["", "", ""])
+
+    def test_styled_headers_match(self):
+        pages = [typed("Body", [header]) for header in ("**Form 9**", "Form 9", "<sup>Form 9</sup>")]
         self.assertEqual(strip(pages)[0][1], "Body")
 
-    def test_only_the_line_in_the_margin_goes(self):
-        pages = [typed(("Overview", 0.96), ("Overview", 0.8), ("Body", 0.7)) for _ in range(3)]
-        self.assertEqual(strip(pages)[0], ("", "Overview\n\nBody"))
+    def test_a_running_head_taken_for_a_heading_goes(self):
+        pages = [typed("Body", [f"The Constitution {number}"]) for number in (3, 5, 7)]
+        pages.insert(1, typed("# 4 The Constitution\n\nBody"))
+        self.assertEqual(strip(pages)[1], ("4", "Body"))
+
+    def test_a_heading_under_its_own_running_head_stays(self):
+        pages = [typed("# Overview\n\nBody", ["Overview"]) for _ in range(3)]
+        self.assertEqual(strip(pages)[0][1], "# Overview\n\nBody")
+
+    def test_captions_and_totals_that_differ_stay(self):
+        pages = [typed("Body", [f"Table {number}. Loans by sector"]) for number in (4, 9, 2)]
+        self.assertEqual([page.header for page in pages], [page.header for page in (strip(pages), pages)[1]])
+
+    def test_a_repeated_notice_stays_once(self):
+        notice = "This label may not be the latest approved."
+        pages = [typed("Body", footer=[notice]) for _ in range(4)]
+        self.assertEqual([text.count(notice) for _, text in strip(pages)], [1, 0, 0, 0])
+
+    def test_page_of_pages_goes(self):
+        pages = [typed("Body", footer=[f"Page {number} of 31"]) for number in (3, 4, 5)]
+        self.assertEqual({text for _, text in strip(pages)}, {"Body"})

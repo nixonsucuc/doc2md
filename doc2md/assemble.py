@@ -12,7 +12,8 @@ class Transcriber:
     known: set[str]
 
     def typed(self, page: Page) -> str:
-        return rejoin_wrapped_words(page.text, self.known) if page.unit is Unit.PAGE else page.text
+        text = join(*page.header, page.text, *page.footer)
+        return rejoin_wrapped_words(text, self.known) if page.unit is Unit.PAGE else text
 
     def read(self, figure: Figure) -> str:
         return rejoin_wrapped_words(reflow(figure.reading), self.known)
@@ -54,14 +55,11 @@ def render_page(page: Page, transcriber: Transcriber) -> str:
     body = transcriber.typed(page)
     if page.facsimile:
         content = page.facsimile.description or transcriber.read(page.facsimile)
-        body = join(embed(page.facsimile), content or body)
+        body = join(page.facsimile.markdown, content or body)
     for figure in page.figures:
         body = place(body, figure, transcriber)
-    return attach_links(body, page.links)
-
-
-def embed(figure: Figure) -> str:
-    return f"![{figure.alt}]({figure.href})" if figure.href else ""
+    body = attach_links(body, page.links)
+    return join(body, "\n".join(["**Reader's notes:**", "", *page.reader_notes]) if page.reader_notes else "")
 
 
 def place(body: str, figure: Figure, transcriber: Transcriber) -> str:
@@ -72,7 +70,7 @@ def place(body: str, figure: Figure, transcriber: Transcriber) -> str:
     detail = figure.description or quoted(transcriber.read(figure))
     match = reference.search(body)
     if match is None:
-        return join(body, embed(figure), detail)
+        return join(body, figure.markdown, detail)
     paragraph_end = body.find("\n\n", match.end())
     if paragraph_end == -1:
         return join(body, detail)

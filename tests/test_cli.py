@@ -4,8 +4,10 @@ import os
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
-from doc2md.cli import main
+from doc2md.cli import ERASE_LINE, PREPARING, main, show_preparing
+from doc2md.services import Service
 from tests import fixtures
 from tests.support import LABELS, Isolated
 
@@ -29,9 +31,9 @@ class CommandLine(Isolated):
         self.run_cli(source, "--no-vision")
         with self.assertRaises(SystemExit):
             self.run_cli(source, "--max-vision=-1")
-        self.gemini.assert_not_called()
+        self.service.assert_not_called()
         self.run_cli(source, "--max-vision", 1)
-        self.gemini.assert_called_once()
+        self.service.assert_called_once()
 
     def test_several_files_get_a_folder_each_whatever_they_are_called(self):
         sources = [self.tmp / "a.md.txt", self.tmp / "b.txt"]
@@ -48,6 +50,51 @@ class CommandLine(Isolated):
         self.assertIn("error", bad)
         self.assertIn("error", missing)
         self.assertEqual(good["markdown"], f"{self.tmp}/out/ok/ok.md")
+
+    def test_another_service_does_not_inherit_the_model_chosen_for_the_first(self):
+        state = self.tmp / "state"
+        state.mkdir()
+        (state / "config.json").write_text('{"vision_model": "gemini-x"}')
+        source = fixtures.drawn_diagram_pdf(self.tmp / "map.pdf")
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or"}):
+            for options, model in (
+                ((), "gemini-x"),
+                (("--service", "openrouter"), Service.find("openrouter").model),
+                (("--service", "openrouter", "-m", "other"), "other"),
+            ):
+                self.run_cli(source, *options)
+                self.assertEqual(self.service.call_args.args[1], model)
+
+    def first_scan(self, *arguments):
+        def read(paths, engine, languages, on_preparing):
+            on_preparing(True)
+            on_preparing(False)
+            return {path: LABELS for path in paths}
+
+        self.enter(mock.patch("doc2md.ocr.available", return_value=True))
+        self.enter(mock.patch("doc2md.ocr.read_images", read))
+        return self.run_cli(self.save("scan.png", fixtures.text_image("INVOICE 4250")), "--no-vision", *arguments)
+
+    def test_a_first_scan_explains_the_wait_and_keeps_stdout_clean(self):
+        for arguments in ((), ("--json",)):
+            _, out, err = self.first_scan(*arguments)
+            self.assertEqual(len(out.splitlines()), 1)
+            self.assertEqual(err.count(PREPARING), 1)
+
+    def test_scripts_can_ask_when_the_wait_starts_and_ends(self):
+        _, out, err = self.first_scan("--json", "--progress")
+        started, ended, result = map(json.loads, out.splitlines())
+        self.assertEqual((started["preparing"], ended["preparing"]), (True, False))
+        self.assertIn("markdown", result)
+        self.assertNotIn(PREPARING, err)
+
+    def test_the_explanation_is_erased_from_a_terminal(self):
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        with redirect_stderr(terminal):
+            show_preparing(True)
+            show_preparing(False)
+        self.assertEqual(terminal.getvalue(), PREPARING + ERASE_LINE)
 
     def test_converting_leaves_nothing_else_behind(self):
         home = self.tmp / "home"

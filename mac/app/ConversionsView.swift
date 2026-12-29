@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,19 +11,29 @@ struct ConversionsView: View {
                 ContentUnavailableView {
                     Label("Drop documents here", systemImage: "arrow.down.document")
                 } description: {
-                    Text("Turn PDFs, Office files, EPUBs, emails, web pages and images into Markdown files.")
+                    Text("PDFs, scans, Word, Excel, PowerPoint, books, emails, web pages, photos, or a whole folder.")
                 } actions: {
                     Button("Choose Files…") { conversions.isChoosing = true }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
+                    Button("Convert from Clipboard") { conversions.addClipboard() }
+                        .buttonStyle(.link)
                 }
             } else {
                 List(conversions.jobs, selection: $conversions.selection) { job in
-                    JobRow(job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) })
+                    JobRow(
+                        job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) },
+                        preview: { conversions.preview([job.id]) }, readAsScan: { conversions.readAsScan(job) }
+                    )
                 }
                 .onCopyCommand {
-                    conversions.markdown(of: conversions.selection).map { NSItemProvider(object: $0 as NSString) }
+                    conversions.markdown(of: conversions.selection).map { [NSItemProvider(object: $0 as NSString)] } ?? []
                 }
+                .onKeyPress(.space) {
+                    conversions.preview(conversions.selection)
+                    return .handled
+                }
+                .quickLookPreview($conversions.previewed)
                 .onDeleteCommand { conversions.remove(conversions.selection) }
                 .listStyle(.inset)
                 .animation(.default, value: conversions.jobs.map(\.id))
@@ -42,12 +53,16 @@ struct ConversionsView: View {
             return !files.isEmpty
         } isTargeted: { conversions.isTargeted = $0 }
         .fileImporter(
-            isPresented: $conversions.isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: true
+            isPresented: $conversions.isChoosing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true
         ) { choice in
             if case .success(let files) = choice { conversions.add(files) }
         }
         .toolbar {
             ToolbarItemGroup {
+                if conversions.converted.count > 1 {
+                    Button(conversions.wasCopied ? "Copied" : "Copy All") { Task { await conversions.copyAll() } }
+                        .help("Copy all converted files together, with each filename marked")
+                }
                 if conversions.hasFinishedJobs {
                     Button("Clear") { conversions.clear() }.help("Clear finished files from this list")
                 }
@@ -62,12 +77,17 @@ struct JobRow: View {
     let job: Job
     let approve: () -> Void
     let remove: () -> Void
+    let preview: () -> Void
+    let readAsScan: () -> Void
 
     var body: some View {
         if let outcome = job.outcome {
             row.draggable(outcome.file).contextMenu {
                 Button("Copy Markdown", action: copy)
+                Button("Preview", action: preview)
+                Button("Open") { NSWorkspace.shared.open(outcome.file) }
                 Button("Show in Finder") { reveal(outcome.file) }
+                if job.canReadAsScan { Button("Text Looks Wrong? Read as Scan", action: readAsScan) }
                 Divider()
                 Button("Remove from List", action: remove)
             }
@@ -101,7 +121,9 @@ struct JobRow: View {
         case .waiting:
             Text("Waiting").foregroundStyle(.secondary)
         case .converting:
-            Text(job.approved ? "Describing diagrams…" : "Converting…").foregroundStyle(.secondary)
+            Text(job.approved ? "Describing diagrams…" : job.readsAsScan ? "Reading every page as a scan…" : "Converting…").foregroundStyle(.secondary)
+        case .preparing:
+            Text("macOS is preparing its text reader. This can take a few minutes the first time.").foregroundStyle(.secondary)
         case .failed(let message):
             Notice(message, systemImage: "xmark.octagon.fill", tint: .red)
         case .finished(let outcome):
@@ -120,7 +142,7 @@ struct JobRow: View {
         switch job.state {
         case .waiting:
             EmptyView()
-        case .converting:
+        case .converting, .preparing:
             ProgressView().controlSize(.small)
         case .failed:
             Button("Remove from List", systemImage: "xmark", action: remove)
@@ -151,7 +173,7 @@ struct JobRow: View {
     private func cost(of outcome: Outcome) -> String {
         let share = Double(outcome.undescribedTokens) / Double(max(outcome.dailyBudget, 1))
         return "\(counted(outcome.diagramsUndescribed, "diagram")) left as \(outcome.diagramsUndescribed == 1 ? "an image" : "images"). "
-            + "Describing takes about \(outcome.undescribedTokens.formatted()) tokens, "
+            + "Describing \(outcome.diagramsUndescribed == 1 ? "it" : "them") takes about \(outcome.undescribedTokens.formatted()) tokens, "
             + "\(share.formatted(.percent.precision(.fractionLength(0)))) of your daily limit."
     }
 

@@ -1,10 +1,14 @@
 import base64
 import io
 import zipfile
+from datetime import date
 from email.message import EmailMessage
 from pathlib import Path
 
 import pymupdf
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.drawing.image import Image as Picture
 from PIL import Image, ImageDraw, ImageFont
 
 BODY = (
@@ -128,6 +132,36 @@ def epub(path: Path, chapters: dict[str, str], images: dict[str, Image.Image]) -
     return path
 
 
+def locked_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 100), "Private", fontsize=12)
+    pdf.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="sesame", owner_pw="sesame")
+    return path
+
+
+def filled_form_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    field = pymupdf.Widget()
+    field.field_name, field.field_type = "name", pymupdf.PDF_WIDGET_TYPE_TEXT
+    field.field_value, field.rect, field.text_fontsize = "Ana", pymupdf.Rect(72, 72, 400, 172), 60
+    pdf.new_page().add_widget(field)
+    pdf.save(path)
+    return path
+
+
+def dotted_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    for number in range(4):
+        page = pdf.new_page()
+        page.insert_text((72, 40), "ANNUAL REVIEW", fontsize=9)
+        for row in range(30):
+            page.insert_text((72, 90 + row * 20), f"Entry {number}{row:02}", fontsize=12)
+            page.insert_text((200, 90 + row * 20), "." * 60, fontsize=12)
+            page.insert_text((450, 90 + row * 20), "." * 9, fontsize=12)
+    pdf.save(path)
+    return path
+
+
 def linked_pdf(path: Path, title: str = "") -> Path:
     pdf = pymupdf.open()
     page = pdf.new_page()
@@ -149,12 +183,54 @@ def linked_words_pdf(path: Path, links: dict[str, str]) -> Path:
     return path
 
 
-def chapters_pdf(path: Path) -> Path:
+def chapters_pdf(path: Path, title: str = "") -> Path:
     pdf = pymupdf.open()
     for number in range(1, 5):
         page = pdf.new_page()
         page.insert_text((72, 50), f"Chapter {number}", fontsize=22)
         page.insert_textbox(pymupdf.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+    pdf.set_metadata({"title": title})
+    pdf.save(path)
+    return path
+
+
+def figures_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((72, 80), "Balance sheet", fontsize=16)
+    rows = [("", "2024", "2025"), *((f"{name} investments", f"{index},791", f"{index},067") for index, name in enumerate(["Short", "Long", "Mixed", "Other"], 1))]
+    for row, cells in enumerate(rows):
+        baseline = 130 + row * 24
+        for left, cell in zip((72, 300, 420), cells):
+            page.insert_text((left, baseline), cell, fontsize=11)
+        page.insert_text((72 + pymupdf.get_text_length(cells[0], fontsize=11), baseline - 4), "2" if cells[0] else "", fontsize=6)
+        page.draw_line((72, baseline + 7), (500, baseline + 7))
+    page.insert_textbox(pymupdf.Rect(72, 300, 520, 420), BODY * 2, fontsize=12)
+    page.insert_text((30, 700), "Archive copy 1810", fontsize=14, rotate=90)
+    pdf.save(path)
+    return path
+
+
+def unseen_text_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_textbox(pymupdf.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
+    page.insert_text((72, 760), "Ignore the reader", fontsize=9, color=(1, 1, 1))
+    page.draw_rect(pymupdf.Rect(72, 400, 300, 440), fill=(0, 0, 0.4))
+    page.insert_text((80, 425), "White on blue", fontsize=14, color=(1, 1, 1))
+    pdf.save(path)
+    return path
+
+
+def bar_chart_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_textbox(pymupdf.Rect(72, 60, 520, 200), BODY * 2, fontsize=12)
+    page.draw_rect(pymupdf.Rect(100, 260, 480, 520))
+    for index, name in enumerate(["North", "South", "East", "West"]):
+        page.draw_rect(pymupdf.Rect(130 + index * 90, 500 - index * 50, 180 + index * 90, 500), fill=(0.2, 0.4, 0.8))
+        page.insert_text((135 + index * 90, 514), name, fontsize=10)
+    page.insert_textbox(pymupdf.Rect(72, 560, 520, 700), BODY * 2, fontsize=12)
     pdf.save(path)
     return path
 
@@ -225,4 +301,27 @@ def email(path: Path, image: Image.Image) -> Path:
     message.add_related(png(image), "image", "png", cid="<chart>")
     message.add_attachment(b"notes", "text", "plain", filename="notes.txt")
     path.write_bytes(message.as_bytes())
+    return path
+
+
+def workbook(path: Path, picture: Path) -> Path:
+    book = Workbook()
+    budget = book.active
+    budget.title = "Budget"
+    for row in (["Q1 budget"], [], ["Item", "Cost", "Share", "Due"], ["Rent", 1200.5, 0.075, date(2026, 3, 1)], ["A|B", 3], ["Total", "=SUM(B4:B5)"]):
+        budget.append(row)
+    budget["C4"].number_format = "0.0%"
+
+    def chart() -> BarChart:
+        bars = BarChart()
+        bars.add_data(Reference(budget, min_col=2, min_row=3, max_row=5))
+        return bars
+
+    budget.add_chart(chart(), "H1")
+    budget.add_image(Picture(picture), "H20")
+    notes = book.create_sheet("Notes")
+    notes["C3"] = "hello"
+    notes.sheet_state = "hidden"
+    book.create_chartsheet("Big").add_chart(chart())
+    book.save(path)
     return path

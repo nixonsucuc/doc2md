@@ -19,7 +19,7 @@ struct SettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings(store: store).frame(height: 145) }
             Tab("Diagrams", systemImage: "point.3.connected.trianglepath.dotted") {
-                DiagramSettings(store: store, catalog: catalog).frame(height: 415)
+                DiagramSettings(store: store, catalog: catalog).frame(height: 490)
             }
             Tab("Scans", systemImage: "text.viewfinder") { ScanSettings(store: store).frame(height: 330) }
         }
@@ -71,25 +71,47 @@ struct DiagramSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Describe diagrams with Gemini", isOn: $store.preferences.visionEnabled)
-                LabeledContent("API key") {
+                Toggle("Describe diagrams", isOn: $store.preferences.visionEnabled)
+                Toggle("Include pictures pasted into PDFs", isOn: $store.preferences.sendPastedPictures)
+                    .disabled(!store.preferences.visionEnabled)
+                Picker("Service", selection: choice) {
+                    ForEach(Service.known, id: \.choice) { Text($0.name).tag($0.choice) }
+                    Divider()
+                    Text("Another service, or on this Mac").tag(own)
+                }
+                if !service.isKnown {
+                    LabeledContent("Address") {
+                        TextField("Address", value: $store.preferences.visionService, format: PlainText(), prompt: Text(Service.ownExample))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 280)
+                    }
+                }
+                LabeledContent(service.isKnown ? "API key" : "API key (optional)") {
                     SecureField("API key", text: $store.apiKey, prompt: Text("Paste key"))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 240)
                 }
-                Picker("Model", selection: $store.preferences.visionModel) {
-                    Text("Latest Flash-Lite (recommended)").tag(PreferenceStore.recommendedModel)
-                    if !otherModels.isEmpty { Divider() }
-                    ForEach(otherModels, id: \.self) { Text(title(of: $0)).tag($0) }
+                if !service.isKnown && catalog.models.isEmpty {
+                    LabeledContent("Model") {
+                        TextField("Model", value: $store.preferences.visionModel, format: PlainText(), prompt: Text("Name of a model that sees images"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 280)
+                    }
+                } else {
+                    Picker("Model", selection: $store.preferences.visionModel) {
+                        Text(service.isKnown ? "Recommended" : "Choose a model").tag("")
+                        if !models.isEmpty { Divider() }
+                        ForEach(models, id: \.self) { Text(title(of: $0)).tag($0) }
+                    }
                 }
             } footer: {
                 HStack {
-                    Text(store.apiKey.isEmpty
-                        ? "Without a key, nothing is sent and diagrams stay as images."
-                        : "Only diagrams go to Google, never photos or scanned pages.")
+                    Text(whereDiagramsGo)
                     Spacer()
-                    Link("Get an API key", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                    if let page = service.keysPage { Link("Get an API key", destination: page) }
                 }
             }
             Section {
@@ -104,13 +126,33 @@ struct DiagramSettings: View {
             }
             .disabled(!store.preferences.visionEnabled)
         }
-        .task(id: store.apiKey) { await catalog.refresh(apiKey: store.apiKey) }
+        .task(id: [service.choice, store.apiKey]) { await catalog.refresh(service, apiKey: store.apiKey) }
     }
 
-    private var otherModels: [String] {
-        let listed = catalog.models.map(\.id).filter { $0 != PreferenceStore.recommendedModel }
+    private let own = "own"
+
+    private var service: Service { store.service }
+
+    private var whereDiagramsGo: String {
+        if service.isKnown && store.apiKey.isEmpty { return "Without a key, nothing is sent and diagrams stay as images." }
+        if service.name == "localhost" { return "Diagrams are described on this Mac. Nothing is sent online." }
+        return "Only images that look like diagrams go to \(service.name)."
+    }
+
+    private var choice: Binding<String> {
+        Binding(
+            get: { service.isKnown ? service.choice : own },
+            set: {
+                store.preferences.visionService = $0 == own ? Service.ownExample : $0
+                store.preferences.visionModel = ""
+            }
+        )
+    }
+
+    private var models: [String] {
+        let listed = catalog.models.map(\.id)
         let current = store.preferences.visionModel
-        return listed.contains(current) || current == PreferenceStore.recommendedModel ? listed : [current] + listed
+        return listed.contains(current) || current.isEmpty ? listed : [current] + listed
     }
 
     private func title(of model: String) -> String {
@@ -120,6 +162,15 @@ struct DiagramSettings: View {
     private var share: Double {
         Double(store.tokensToday) / Double(max(store.preferences.visionDailyBudget, 1))
     }
+}
+
+struct PlainText: ParseableFormatStyle {
+    struct Strategy: ParseStrategy {
+        func parse(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    var parseStrategy: Strategy { Strategy() }
+    func format(_ value: String) -> String { value }
 }
 
 struct NumberRow: View {
