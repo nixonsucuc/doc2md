@@ -129,7 +129,7 @@ def convert(
             if kept:
                 document.warnings.append(
                     f"{counted(len(kept), 'pasted picture')} not described: pictures pasted into a PDF "
-                    "stay on this computer unless send_pasted_pictures is on"
+                    "stay on this computer; allow them in Settings or with send_pasted_pictures"
                 )
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
         for _, pages in document.files:
