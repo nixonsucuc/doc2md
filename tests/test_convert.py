@@ -48,7 +48,7 @@ class Pdf(Isolated):
     def test_an_unreadable_scan_is_reported(self):
         self.ocr_returns([])
         result, _ = self.convert(fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo()))
-        self.assertEqual(result.warnings, ["OCR found no text on page(s) 1"])
+        self.assertEqual(result.warnings, ["OCR found no text on page 1"])
 
     def test_link_annotations_become_links(self):
         _, markdown = self.convert(fixtures.linked_pdf(self.tmp / "links.pdf"))

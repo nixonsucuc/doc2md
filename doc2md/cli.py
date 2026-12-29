@@ -5,6 +5,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+from .model import counted
 from .pipeline import ConversionError, Result, claim_folder, convert
 from .settings import Settings
 
@@ -75,12 +76,12 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
 
 
 def summary(result: Result) -> str:
-    facts = [f"{result.pages} page(s)"]
+    facts = [counted(result.pages, 'page')]
     if result.pages_read_by_ocr:
         facts.append(f"{result.pages_read_by_ocr} read by OCR")
     if result.diagrams_described:
-        facts.append(f"{result.diagrams_described} diagram(s) described for {result.tokens:,} tokens")
+        facts.append(f"{counted(result.diagrams_described, 'diagram')} described for {result.tokens:,} tokens")
     if result.diagrams_reused:
-        facts.append(f"{result.diagrams_reused} description(s) reused")
+        facts.append(f"{counted(result.diagrams_reused, 'description')} reused")
     lines = [f"{Path(result.source).name}: {', '.join(facts)} in {result.seconds}s"]
     return "\n".join([*lines, *(f"  ! {warning}" for warning in result.warnings)])

@@ -7,7 +7,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 
-from .model import Figure
+from .model import Figure, counted
 from .settings import Settings
 
 logger = logging.getLogger("doc2md")
@@ -33,8 +33,8 @@ class Unsent(Enum):
 
 
 EXPLANATIONS = {
-    Unsent.DISABLED: "vision is off (--no-vision)",
-    Unsent.NO_KEY: "GEMINI_API_KEY is not set",
+    Unsent.DISABLED: "vision is off",
+    Unsent.NO_KEY: "there is no Gemini API key",
     Unsent.APPROVAL: "that many needs your approval (--vision-ok)",
     Unsent.CAP: "the per-document cap was reached",
     Unsent.BUDGET: "today's token budget is spent",
@@ -137,13 +137,13 @@ def describe(figures: list[Figure], settings: Settings, *, enabled: bool, approv
     if allowed:
         estimate = allowed * settings.vision_tokens_per_image
         share = estimate / settings.vision_daily_budget
-        logger.info(f"Describing {allowed} diagram(s): about {estimate:,} tokens, {share:.0%} of the daily budget")
+        logger.info(f"Describing {counted(allowed, 'diagram')}: about {estimate:,} tokens, {share:.0%} of the daily budget")
 
     for figure in pending[:allowed]:
         try:
             figure.description, tokens = ask_gemini(figure.path, settings.vision_model, api_key)
         except Exception as error:
-            outcome.error = str(error)[:ERROR_MAX_LENGTH]
+            outcome.error = (getattr(error, "message", None) or str(error))[:ERROR_MAX_LENGTH]
             continue
         ledger.record(tokens)
         outcome.tokens += tokens

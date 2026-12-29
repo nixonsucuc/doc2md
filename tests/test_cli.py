@@ -17,7 +17,7 @@ class CommandLine(Isolated):
     def test_stdout_is_only_the_path(self):
         code, out, err = self.run_cli(fixtures.report_pdf(self.tmp / "report.pdf"))
         self.assertEqual((code, out), (0, f"{self.tmp}/out/report.md\n"))
-        self.assertIn("4 page(s)", err)
+        self.assertIn("4 pages", err)
 
     def test_one_bad_file_does_not_stop_the_others(self):
         (self.tmp / "bad.pdf").write_bytes(b"junk")

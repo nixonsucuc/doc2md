@@ -8,7 +8,7 @@ from . import classify, ocr, vision
 from .assemble import assemble
 from .furniture import strip_furniture
 from .images import ImageFolder
-from .model import Document, Figure, Kind
+from .model import Document, Figure, Kind, counted
 from .settings import Settings
 from .sources import SUPPORTED, read_document
 
@@ -115,13 +115,13 @@ def convert(
         read_figures(document, settings)
         discard_decoration(document)
         diagrams = find_diagrams(document)
-        outcome = vision.describe(diagrams, settings, enabled=use_vision, approved=approve_vision)
+        outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
         strip_furniture(document.pages)
         markdown = assemble(document, settings.vision_model)
 
     warnings = [*document.warnings]
     if outcome.undescribed:
-        warnings.append(f"{outcome.undescribed} diagram(s) not described: {outcome.explanation}")
+        warnings.append(f"{counted(outcome.undescribed, 'diagram')} not described: {outcome.explanation}")
 
     result = Result(
         source=str(source),
@@ -166,7 +166,7 @@ def read_figures(document: Document, settings: Settings) -> None:
     if not readable:
         return
     if not ocr.available(settings.ocr_engine):
-        document.warnings.append(f"no OCR engine is installed, so {len(readable)} image(s) were not read")
+        document.warnings.append(f"no OCR engine is installed; {counted(len(readable), 'image')} not read")
         return
 
     readings = ocr.read_images(
@@ -182,7 +182,7 @@ def read_figures(document: Document, settings: Settings) -> None:
         if page.facsimile and page.facsimile.kind is Kind.SCAN and not page.facsimile.reading
     ]
     if blank:
-        document.warnings.append(f"OCR found no text on page(s) {', '.join(blank)}")
+        document.warnings.append(f"OCR found no text on page {', '.join(blank)}")
 
 
 def find_diagrams(document: Document) -> list[Figure]:

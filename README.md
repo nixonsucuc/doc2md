@@ -4,7 +4,7 @@ Turns documents into Markdown a language model can read, cite and trust. Everyth
 
 ```bash
 pip3 install -e .
-mac/build.sh        # macOS 26+: Apple Vision OCR, the drop app and its settings
+mac/build.sh        # macOS 26+: Apple Vision OCR, the drag-and-drop app
 doc2md report.pdf   # prints the path of the Markdown
 ```
 
@@ -41,13 +41,13 @@ cat "$(doc2md report.pdf)"           # stdout is only the path
 
 The exit status is 1 if any file failed. The others are still converted.
 
-**On the Mac**, drag files onto `~/Applications/doc2md.app`. Double-click it for settings.
+**On the Mac**, drop files on `~/Applications/doc2md.app`, in the Dock or its window. Each result can be copied, dragged into a chat or opened in Finder. Settings (⌘,) save as you change them.
 
 ## Diagrams
 
-Set `GEMINI_API_KEY` to have diagrams described. The Mac app reads it from `~/.config/doc2md/env`; the command line only from your environment. Without a key, nothing is uploaded and the image stays linked.
+Set `GEMINI_API_KEY` to have diagrams described. The Mac app keeps its own key in `~/.config/doc2md/env`; the command line only uses the one in your environment. Without a key, nothing is uploaded and the image stays linked.
 
-A diagram costs about 2,680 tokens. Three limits apply, all in Settings or `~/.config/doc2md/config.json`:
+A diagram costs about 2,680 tokens. Three limits apply, in the app's Settings or `~/.config/doc2md/config.json`:
 
 | Limit | Default | When reached |
 |---|---|---|

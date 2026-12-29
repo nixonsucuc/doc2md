@@ -27,14 +27,6 @@ make_icon() {
 
 set_plist() { plutil -replace "$2" "$3" "$4" "$1/Contents/Info.plist"; }
 
-install_app() {
-  codesign --force --deep --sign - "$1" 2>/dev/null
-  mkdir -p "$APPS"
-  rm -rf "$APPS/$(basename "$1")"
-  mv "$1" "$APPS/"
-  echo "installed $APPS/$(basename "$1")"
-}
-
 build_ocr() {
   mkdir -p "$BIN"
   swiftc -O -parse-as-library -swift-version 5 -target "$TARGET" -o "$WORK/doc2md-ocr" "$HERE/ocr.swift"
@@ -42,43 +34,31 @@ build_ocr() {
   echo "installed $BIN/doc2md-ocr"
 }
 
-build_droplet() {
+build_app() {
   local app="$WORK/doc2md.app"
-  osacompile -l JavaScript -o "$app" "$HERE/droplet.js"
-  sed "s|__DOC2MD__|$DOC2MD|" "$HERE/convert.sh" >"$app/Contents/Resources/convert.sh"
-  chmod +x "$app/Contents/Resources/convert.sh"
-  replace_stock_icon "$app"
-  set_plist "$app" CFBundleDocumentTypes -json \
-    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSItemContentTypes":["public.item"],"CFBundleTypeOSTypes":["****"]}]'
-  set_plist "$app" CFBundleName -string doc2md
-  set_plist "$app" CFBundleIdentifier -string com.nixonsucuc.doc2md.droplet
-  install_app "$app"
-}
-
-replace_stock_icon() {
-  rm -f "$1/Contents/Resources/Assets.car"
-  cp "$WORK/icon.icns" "$1/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$1/Contents/Info.plist").icns"
-}
-
-build_settings() {
-  local app="$WORK/doc2md Settings.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-  swiftc -O -parse-as-library -swift-version 5 -target "$TARGET" \
-    -o "$app/Contents/MacOS/doc2md Settings" "$HERE/Settings.swift"
-  cp "$HERE/../doc2md/defaults.json" "$app/Contents/Resources/defaults.json"
-  cp "$WORK/icon.icns" "$app/Contents/Resources/AppIcon.icns"
+  swiftc -O -parse-as-library -swift-version 6 -target "$TARGET" -o "$app/Contents/MacOS/doc2md" "$HERE"/app/*.swift
+  cp "$HERE/../doc2md/defaults.json" "$WORK/icon.icns" "$app/Contents/Resources/"
+
   plutil -create xml1 "$app/Contents/Info.plist"
-  set_plist "$app" CFBundleName -string "doc2md Settings"
-  set_plist "$app" CFBundleExecutable -string "doc2md Settings"
-  set_plist "$app" CFBundleIdentifier -string com.nixonsucuc.doc2md.settings
+  set_plist "$app" CFBundleName -string doc2md
+  set_plist "$app" CFBundleExecutable -string doc2md
+  set_plist "$app" CFBundleIdentifier -string com.nixonsucuc.doc2md
   set_plist "$app" CFBundlePackageType -string APPL
-  set_plist "$app" CFBundleIconFile -string AppIcon
+  set_plist "$app" CFBundleIconFile -string icon
   set_plist "$app" LSMinimumSystemVersion -string 26.0
   set_plist "$app" NSHighResolutionCapable -bool true
-  install_app "$app"
+  set_plist "$app" Doc2mdExecutable -string "$DOC2MD"
+  set_plist "$app" CFBundleDocumentTypes -json \
+    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item"]}]'
+
+  codesign --force --sign - "$app" 2>/dev/null
+  mkdir -p "$APPS"
+  rm -rf "$APPS/doc2md.app"
+  mv "$app" "$APPS/"
+  echo "installed $APPS/doc2md.app"
 }
 
 make_icon
 build_ocr
-build_settings
-build_droplet
+build_app

@@ -34,6 +34,8 @@ class Describing(Isolated):
 
     def test_no_vision_sends_nothing_and_says_so(self):
         self.assertEqual(self.outcome(use_vision=False), (0, 3, "disabled"))
+        self.configure(vision_enabled=False)
+        self.assertEqual(self.outcome(), (0, 3, "disabled"))
         self.gemini.assert_not_called()
 
     def test_no_key_sends_nothing_and_says_so(self):
