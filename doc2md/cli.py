@@ -82,12 +82,16 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     return parser
 
 
+def round_off(number: int) -> int:
+    return round(number, 2 - len(str(number)))
+
+
 def summary(result: Result) -> str:
-    facts = [counted(result.pages, 'page')]
+    facts = [counted(result.pages, 'page'), f"about {counted(round_off(result.length_in_tokens), 'token')}"]
     if result.pages_read_by_ocr:
         facts.append(f"{result.pages_read_by_ocr} scanned")
     if result.diagrams_described:
-        facts.append(f"{counted(result.diagrams_described, 'diagram')} described ({result.tokens:,} tokens)")
+        facts.append(f"{counted(result.diagrams_described, 'diagram')} described with Gemini ({result.tokens:,} tokens used)")
     if result.diagrams_reused:
         facts.append(f"{counted(result.diagrams_reused, 'description')} reused")
     lines = [f"{Path(result.source).name}: {', '.join(facts)} in {result.seconds}s"]

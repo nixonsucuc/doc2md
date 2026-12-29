@@ -119,3 +119,10 @@ With the earlier prompt and its own default thinking level, Flash-Lite found 77 
 The default is a name Google moves to each new release, so it does not go out of date. Each description records the model that actually wrote it. `gemini-helium` is the more accurate choice when a wait is fine.
 
 Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more. The estimate shown before sending starts at 4,500 and then follows what your diagrams cost.
+
+## Text
+
+| Constant | Value | Evidence |
+|---|---|---|
+| `CHARACTERS_PER_TOKEN` | 3.6 | Gemini's own counter: an English novel 3.57, a Spanish novel 3.58, a paper with tables 3.66. A small spreadsheet, 2.61, runs longer than the estimate says. |
+| `WESTERN_MAX_ACCENTED` | 0.3 | Share of bytes above 127 in text that is not UTF-8: Spanish 19%, French 23%; Russian 64%, Japanese and Chinese 71%, Greek 77%. |

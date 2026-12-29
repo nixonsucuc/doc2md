@@ -1,30 +1,58 @@
+import csv
 import io
 import re
+import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
+from functools import partial
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
+from charset_normalizer import from_bytes
+
+from . import macos
 from .images import ImageFolder, adopt_images, from_archive, from_folder
-from .model import Document, Page, Unit
+from .layout import render_table
+from .model import Document, Page, Table, Unit
 from .pdf import read_pdf
+from .spreadsheet import read_spreadsheet
 
 SLIDE_MARKER = re.compile(r"<!-- Slide number: \d+ -->\n?")
+BLANK_HEADER = re.compile(r"^\|(?: +\|)+\n(\|(?: --- \|)+)\n(\|.*\|)$", re.MULTILINE)
+TYPED_BULLET = re.compile(r"^[ \t]*•\s+", re.MULTILINE)
+WORD_LINK = re.compile(r'HYPERLINK +"([^"\s]+)"(?: *\\\\\w(?: +"[^"]*")?)* *')
+WESTERN = "cp1252"
+WESTERN_MAX_ACCENTED = 0.3
 
-IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"}
+IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif", ".avif"}
 PACKAGES = {".docx", ".pptx", ".epub"}
-TEXTS = {".html", ".htm", ".csv", ".txt", ".json", ".ipynb", ".msg", ".xml", ".md"}
-SUPPORTED = IMAGES | PACKAGES | TEXTS | {".pdf", ".eml", ".zip"}
+SPREADSHEETS = {".xlsx", ".xlsm"}
+DELIMITED = {".csv", ".tsv"}
+PLAIN_TEXTS = {".txt", ".json", ".ipynb", ".xml", ".md"}
+TEXTS = PLAIN_TEXTS | {".html", ".htm", ".msg"}
+SUPPORTED = IMAGES | PACKAGES | SPREADSHEETS | DELIMITED | TEXTS | macos.FORMATS | {".pdf", ".eml", ".zip"}
 
 
 def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+    if path.is_dir():
+        return read_folder(path, images, scans)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return read_pdf(path, images, scans)
     if suffix in IMAGES:
-        return read_image(path, images)
+        return read_image(path.read_bytes(), path.stem, images)
+    if suffix in macos.CAMERA:
+        return read_image(macos.to_png(path), path.stem, images)
+    if suffix in macos.WORD_PROCESSOR:
+        return read_with_macos(path)
+    if suffix in SPREADSHEETS:
+        return read_spreadsheet(path, images)
+    if suffix in DELIMITED:
+        return read_delimited(path)
     if suffix == ".eml":
         return read_email(path, images)
 
@@ -44,44 +72,105 @@ def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Docume
     return Document(slides)
 
 
+Fetch = Callable[[], Path]
+
+
 def read_archive(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
-    document = Document([])
     with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
-        for index, entry in enumerate(archive.infolist()):
-            name = PurePosixPath(entry.filename)
-            if entry.is_dir() or name.name.startswith(".") or "__MACOSX" in name.parts:
-                continue
-            if name.suffix.lower() not in SUPPORTED:
-                document.warnings.append(f"{entry.filename}: skipped because the format is not supported")
-                continue
-            member = Path(scratch, str(index), name.name)
-            member.parent.mkdir()
-            try:
-                member.write_bytes(archive.read(entry))
-                content = read_document(member, images, scans)
-            except Exception as error:
-                document.warnings.append(f"{entry.filename}: could not read ({error})")
-                continue
-            for page in content.pages:
-                page.file = f"{entry.filename}/{page.file}" if page.file else entry.filename
-            document.pages += content.pages
-            document.warnings += [f"{entry.filename}: {warning}" for warning in content.warnings]
+        def fetch(entry: zipfile.ZipInfo) -> Path:
+            member = Path(tempfile.mkdtemp(dir=scratch), PurePosixPath(entry.filename).name)
+            member.write_bytes(archive.read(entry))
+            return member
+
+        entries = {entry.filename: partial(fetch, entry) for entry in archive.infolist() if not entry.is_dir()}
+        return read_collection(entries, images, scans)
+
+
+def read_folder(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+    files = sorted(file for file in path.rglob("*") if file.is_file())
+    document = read_collection(
+        {file.relative_to(path).as_posix(): partial(Path, file) for file in files}, images, scans
+    )
+    if not document.pages:
+        raise ValueError("it holds no documents doc2md can read.")
+    return document
+
+
+def read_collection(entries: dict[str, Fetch], images: ImageFolder, scans: ImageFolder) -> Document:
+    document = Document([])
+    for filename, fetch in entries.items():
+        name = PurePosixPath(filename)
+        if "__MACOSX" in name.parts or any(part.startswith(".") for part in name.parts):
+            continue
+        if name.suffix.lower() not in SUPPORTED:
+            document.warnings.append(f"{filename}: skipped because the format is not supported")
+            continue
+        try:
+            content = read_document(fetch(), images, scans)
+        except Exception as error:
+            document.warnings.append(f"{filename}: could not read ({error})")
+            continue
+        for page in content.pages:
+            page.file = f"{filename}/{page.file}" if page.file else filename
+        document.pages += content.pages
+        document.warnings += [f"{filename}: {warning}" for warning in content.warnings]
     return document
 
 
 def to_markdown(data: bytes, suffix: str) -> str:
-    from markitdown import MarkItDown
+    sys.modules.setdefault("magika", SimpleNamespace(Magika=TrustsTheExtension))
+    from markitdown import MarkItDown, StreamInfo
 
-    return MarkItDown().convert_stream(
-        io.BytesIO(data), file_extension=suffix, keep_data_uris=True
+    if suffix in PLAIN_TEXTS:
+        data = decode(data).encode("utf-8")
+    markdown = MarkItDown().convert_stream(
+        io.BytesIO(data),
+        stream_info=StreamInfo(
+            extension=suffix,
+            mimetype="text/xml" if suffix == ".xml" else None,
+            charset="utf-8" if suffix in PLAIN_TEXTS else None,
+        ),
+        keep_data_uris=True,
     ).text_content
+    return BLANK_HEADER.sub(r"\2\n\1", markdown)
 
 
-def read_image(path: Path, images: ImageFolder) -> Document:
-    figure = images.add(path.read_bytes(), alt=path.stem)
+class TrustsTheExtension:
+    def identify_stream(self, stream: io.BytesIO) -> SimpleNamespace:
+        return SimpleNamespace(status="unknown")
+
+
+def decode(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        accented = sum(byte > 0x7F for byte in data) / len(data)
+        guess = from_bytes(data).best() if accented > WESTERN_MAX_ACCENTED else None
+        return str(guess) if guess else data.decode(WESTERN, "replace")
+
+
+def read_delimited(path: Path) -> Document:
+    text = decode(path.read_bytes())
+    header = text.partition("\n")[0]
+    delimiter = max(("\t", ",", ";"), key=header.count)
+    rows = tuple(tuple(row) for row in csv.reader(io.StringIO(text), delimiter=delimiter) if row)
+    return Document([Page(text=render_table(Table(rows)) if rows else "")])
+
+
+def read_with_macos(path: Path) -> Document:
+    text = TYPED_BULLET.sub("* ", to_markdown(macos.to_html(path), ".html"))
+    text = WORD_LINK.sub(lambda link: f"<{link[1].replace(chr(92), '')}> ", text)
+    document = Document([Page(text=text)])
+    if macos.HOLDS_PICTURES.search(path.read_bytes()):
+        document.warnings.append(f"Pictures in {path.suffix} files are not read. Export it as PDF or DOCX to keep them.")
+    return document
+
+
+def read_image(data: bytes, name: str, images: ImageFolder) -> Document:
+    figure = images.add(data, alt=name)
     if figure is None:
         raise ValueError("it is not a readable image. Check that it opens in another app.")
-    return Document([Page(facsimile=figure)], title=path.stem)
+    return Document([Page(facsimile=figure)], title=name)
 
 
 def read_email(path: Path, images: ImageFolder) -> Document:

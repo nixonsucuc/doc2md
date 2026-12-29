@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,19 +11,29 @@ struct ConversionsView: View {
                 ContentUnavailableView {
                     Label("Drop documents here", systemImage: "arrow.down.document")
                 } description: {
-                    Text("Turn PDFs, Office files, EPUBs, emails, web pages and images into Markdown files.")
+                    Text("PDFs, scans, Word, Excel, PowerPoint, books, emails, web pages, photos, or a whole folder.")
                 } actions: {
                     Button("Choose Files…") { conversions.isChoosing = true }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
+                    Button("New from Clipboard") { conversions.addClipboard() }
+                        .buttonStyle(.link)
                 }
             } else {
                 List(conversions.jobs, selection: $conversions.selection) { job in
-                    JobRow(job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) })
+                    JobRow(
+                        job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) },
+                        preview: { conversions.preview([job.id]) }
+                    )
                 }
                 .onCopyCommand {
-                    conversions.markdown(of: conversions.selection).map { NSItemProvider(object: $0 as NSString) }
+                    conversions.markdown(of: conversions.selection).map { [NSItemProvider(object: $0 as NSString)] } ?? []
                 }
+                .onKeyPress(.space) {
+                    conversions.preview(conversions.selection)
+                    return .handled
+                }
+                .quickLookPreview($conversions.previewed)
                 .onDeleteCommand { conversions.remove(conversions.selection) }
                 .listStyle(.inset)
                 .animation(.default, value: conversions.jobs.map(\.id))
@@ -42,12 +53,16 @@ struct ConversionsView: View {
             return !files.isEmpty
         } isTargeted: { conversions.isTargeted = $0 }
         .fileImporter(
-            isPresented: $conversions.isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: true
+            isPresented: $conversions.isChoosing, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true
         ) { choice in
             if case .success(let files) = choice { conversions.add(files) }
         }
         .toolbar {
             ToolbarItemGroup {
+                if conversions.converted.count > 1 {
+                    Button(conversions.wasCopied ? "Copied" : "Copy All") { Task { await conversions.copyAll() } }
+                        .help("Copy every converted file as one text, each marked with its name")
+                }
                 if conversions.hasFinishedJobs {
                     Button("Clear") { conversions.clear() }.help("Clear finished files from this list")
                 }
@@ -62,11 +77,14 @@ struct JobRow: View {
     let job: Job
     let approve: () -> Void
     let remove: () -> Void
+    let preview: () -> Void
 
     var body: some View {
         if let outcome = job.outcome {
             row.draggable(outcome.file).contextMenu {
                 Button("Copy Markdown", action: copy)
+                Button("Preview", action: preview)
+                Button("Open") { NSWorkspace.shared.open(outcome.file) }
                 Button("Show in Finder") { reveal(outcome.file) }
                 Divider()
                 Button("Remove from List", action: remove)

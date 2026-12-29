@@ -58,7 +58,11 @@ build_app() {
   set_plist "$app" LSMinimumSystemVersion -string 26.0
   set_plist "$app" NSHighResolutionCapable -bool true
   set_plist "$app" CFBundleDocumentTypes -json \
-    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item"]}]'
+    '[{"CFBundleTypeName":"Document","CFBundleTypeRole":"Viewer","LSHandlerRank":"None","LSItemContentTypes":["public.item","public.folder"]}]'
+  set_plist "$app" NSServices -json '[
+    {"NSMenuItem":{"default":"Convert to Markdown"},"NSMessage":"convertFiles","NSPortName":"doc2md","NSSendFileTypes":["public.item","public.folder"],"NSRequiredContext":{}},
+    {"NSMenuItem":{"default":"Copy as Markdown"},"NSMessage":"copyAsMarkdown","NSPortName":"doc2md","NSSendTypes":["public.html","public.rtf","public.utf8-plain-text"],"NSRequiredContext":{}}
+  ]'
 }
 
 write_launcher() {
@@ -101,8 +105,9 @@ package_standalone() {
   "$resources/python/bin/python3" -m pip install -q --disable-pip-version-check --no-compile "$HERE/.."
   local library="$resources/python/lib/python3.13"
   rm -rf "$library"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$library"/site-packages/pip* "$resources"/python/{include,share} "$resources"/python/lib/{tcl*,tk*,itcl*,thread*,libtcl*,libtk*} "$library"/lib-dynload/_tkinter*
-  find "$resources/python/bin" ! -name 'python3*' ! -type d -delete
-  rm -rf "$library"/site-packages/pymupdf/{layout,mupdf-devel} "$library"/site-packages/doc2md-*/direct_url.json
+  find "$resources/python/bin" ! -name python3 ! -name python3.13 ! -type d -delete
+  rm -rf "$resources"/python/lib/{libpython*,pkgconfig}
+  rm -rf "$library"/site-packages/{onnxruntime,magika,numpy,networkx,sympy,mpmath,pymupdf4llm}{,-*} "$library"/site-packages/pymupdf/{layout,mupdf-devel} "$library"/site-packages/doc2md-*/direct_url.json
   find "$library/site-packages" -type d -name tests -prune -exec rm -rf {} +
   "$resources/python/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$library" >/dev/null || true
   mv "$WORK/doc2md-ocr" "$APP/Contents/MacOS/doc2md-ocr"
@@ -112,9 +117,11 @@ exec "$here/python/bin/python3" -I -B -m doc2md "$@"'
   sign --deep "$APP"
   check_standalone
   mkdir -p "$out"
-  rm -f "$out/doc2md-$VERSION.zip"
-  ditto -c -k --keepParent "$APP" "$out/doc2md-$VERSION.zip"
-  echo "Packaged $(du -sh "$APP" | cut -f1) app: $out/doc2md-$VERSION.zip ($(du -h "$out/doc2md-$VERSION.zip" | cut -f1))"
+  mkdir "$WORK/disk"
+  mv "$APP" "$WORK/disk/"
+  ln -s /Applications "$WORK/disk/Applications"
+  hdiutil create -quiet -srcfolder "$WORK/disk" -volname doc2md -format ULMO -ov "$out/doc2md-$VERSION.dmg"
+  echo "Packaged $(du -h "$out/doc2md-$VERSION.dmg" | cut -f1 | tr -d ' ') download: dist/doc2md-$VERSION.dmg"
 }
 
 make_icon

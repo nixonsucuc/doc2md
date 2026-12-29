@@ -13,6 +13,9 @@ from .settings import Settings
 from .sources import SUPPORTED, read_document
 
 
+CHARACTERS_PER_TOKEN = 3.6
+
+
 class ConversionError(Exception):
     pass
 
@@ -42,6 +45,7 @@ class Result:
     source: str
     markdown: str
     pages: int
+    length_in_tokens: int
     pages_read_by_ocr: int
     images: int
     diagrams_described: int
@@ -95,9 +99,9 @@ def convert(
     started = time.monotonic()
     settings = settings or Settings.load()
     source = source.resolve()
-    if not source.is_file():
-        raise ConversionError(f"Not a file ({source}). Check the path and try again.")
-    if source.suffix.lower() not in SUPPORTED:
+    if not source.exists():
+        raise ConversionError(f"Nothing at {source}. Check the path and try again.")
+    if source.is_file() and source.suffix.lower() not in SUPPORTED:
         raise ConversionError(
             f"Cannot convert {source.suffix or 'files without an extension'}. Export it as PDF or another supported format."
         )
@@ -133,6 +137,7 @@ def convert(
         source=str(source),
         markdown=str(destination.markdown),
         pages=len(document.pages),
+        length_in_tokens=round(len(markdown) / CHARACTERS_PER_TOKEN),
         pages_read_by_ocr=sum(figure.kind is Kind.SCAN for figure in document.figures),
         images=sum(figure.kind not in (Kind.SCAN, Kind.DECORATION) for figure in document.figures),
         diagrams_described=outcome.described,

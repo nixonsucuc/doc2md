@@ -10,8 +10,10 @@ license = "MIT"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "charset-normalizer",
     "google-genai>=3.12",
     "markitdown[docx,pptx,outlook]>=0.1.7",
+    "openpyxl>=3.1",
     "pdf-inspector>=1.27",
     "Pillow",
     "pymupdf>=1.28",

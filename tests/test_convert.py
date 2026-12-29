@@ -1,5 +1,8 @@
 import json
 import re
+import shutil
+import subprocess
+import unittest
 import zipfile
 from email import policy
 from email.parser import BytesParser
@@ -261,6 +264,80 @@ class OtherFormats(Isolated):
         for name, content, expected in (("a.csv", "region,units\nNorth,12\n", "| North | 12 |"), ("b.txt", "plain", "plain")):
             (self.tmp / name).write_text(content)
             self.assertIn(expected, self.convert(self.tmp / name)[1])
+
+    def test_a_folder_becomes_one_file(self):
+        folder = self.tmp / "Course pack"
+        (folder / "readings").mkdir(parents=True)
+        (folder / ".hidden").mkdir()
+        (folder / "syllabus.txt").write_text("Week one")
+        (folder / "readings" / "one.html").write_text("<p>Chapter one</p>")
+        (folder / "readings" / "data.bin").write_bytes(b"junk")
+        (folder / ".hidden" / "secret.txt").write_text("not this")
+        result, markdown = self.convert(folder)
+        self.assertEqual(Path(result.markdown).name, "Course pack.md")
+        self.assertIn("# readings/one.html\n\nChapter one\n\n# syllabus.txt\n\nWeek one", markdown)
+        self.assertEqual(result.warnings, ["readings/data.bin: skipped because the format is not supported"])
+        self.assertNotIn("not this", markdown)
+
+    def test_a_folder_with_nothing_to_read_is_refused(self):
+        (self.tmp / "empty").mkdir()
+        with self.assertRaisesRegex(ConversionError, "no documents"):
+            self.convert(self.tmp / "empty")
+
+    def test_a_workbook_keeps_its_tables_and_names_what_it_lost(self):
+        self.save("logo.png", fixtures.gradient_photo())
+        result, markdown = self.convert(fixtures.workbook(self.tmp / "book.xlsx", self.tmp / "logo.png"))
+        self.assertIn("## Budget\n\nQ1 budget\n\n| Item | Cost | Share | Due |\n| --- | --- | --- | --- |\n| Rent | 1200.5 | 7.5% | 2026-03-01 |\n| A\\|B | 3 |", markdown)
+        self.assertIn("![Budget picture 1](images/", markdown)
+        self.assertIn("## Notes (hidden)\n\nhello", markdown)
+        self.assertEqual([warning.split(".")[0] for warning in result.warnings], [
+            "Sheet Budget: 1 chart not converted",
+            "Sheet Budget: 1 formula without a saved result, first at B6",
+            "Sheet Big: chart not converted",
+        ])
+
+    def test_delimited_text_keeps_every_cell(self):
+        for name, content in (("a.csv", "Name;Mark\nMuñoz;7,5\nAna;9;late\n"), ("b.tsv", "Name\tMark\nMuñoz\t7,5\nAna\t9\tlate\n")):
+            for encoding in ("utf-8", "cp1252", "utf-8-sig"):
+                (self.tmp / name).write_bytes(content.encode(encoding))
+                with self.subTest(name=name, encoding=encoding):
+                    self.assertEqual(
+                        self.convert(self.tmp / name)[1],
+                        "| Name | Mark |  |\n| --- | --- | --- |\n| Muñoz | 7,5 |  |\n| Ana | 9 | late |\n",
+                    )
+
+    def test_old_text_encodings(self):
+        for encoding, text in (("cp1252", "Año nuevo, niño: “sí”"), ("cp1251", "Привет, как дела сегодня"), ("shift_jis", "これは日本語の文章です。今日は天気がいい。")):
+            (self.tmp / "old.txt").write_bytes(text.encode(encoding))
+            with self.subTest(text=text):
+                self.assertEqual(self.convert(self.tmp / "old.txt")[1], f"{text}\n")
+
+    def test_a_table_without_a_header_uses_its_first_row(self):
+        rows = "<table><tr><td>Day</td><td>Class</td></tr><tr><td>Mon</td><td>Ballet</td></tr></table>"
+        _, markdown = self.convert(fixtures.html(self.tmp / "table.html", rows))
+        self.assertEqual(markdown, "| Day | Class |\n| --- | --- |\n| Mon | Ballet |\n")
+
+    @unittest.skipUnless(shutil.which("textutil"), "needs macOS")
+    def test_formats_macos_reads(self):
+        page = fixtures.html(self.tmp / "page.html", '<p>Some <b>bold</b> <a href="https://example.com/a">link</a></p><ul><li>one</li></ul>')
+        for kind in ("rtf", "odt", "doc", "webarchive"):
+            subprocess.run(["textutil", "-convert", kind, page], check=True)
+            with self.subTest(kind=kind):
+                _, markdown = self.convert(self.tmp / f"page.{kind}")
+                self.assertIn("Some **bold**", markdown)
+                self.assertRegex(markdown, r"(?m)^\* one$")
+
+    @unittest.skipUnless(shutil.which("sips"), "needs macOS")
+    def test_iphone_photos(self):
+        self.ocr_returns(column("first line"))
+        shot = self.save("shot.png", fixtures.text_image("x"))
+        subprocess.run(["sips", "-s", "format", "heic", shot, "--out", self.tmp / "shot.heic"], check=True, capture_output=True)
+        self.assertIn("first line", self.convert(self.tmp / "shot.heic")[1])
+
+    def test_other_systems_are_told_what_to_do(self):
+        (self.tmp / "old.rtf").write_text("{\\rtf1 hi}")
+        with mock.patch("doc2md.macos.shutil.which", return_value=None), self.assertRaisesRegex(ConversionError, "needs macOS"):
+            self.convert(self.tmp / "old.rtf")
 
     def test_unknown_formats_are_refused(self):
         (self.tmp / "data.bin").write_bytes(b"\x00\x01")

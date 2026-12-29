@@ -2,7 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
-from doc2md import classify, furniture, layout, ocr, pdf
+from doc2md import classify, furniture, layout, ocr, pdf, pipeline, sources
 
 DOCUMENT = Path(__file__).parent.parent / "docs" / "calibration.md"
 ROW = re.compile(r"^\| `(\w+)` \| ([\d.]+) \|", re.MULTILINE)
@@ -13,7 +13,7 @@ class Calibration(unittest.TestCase):
     def test_the_document_and_the_code_agree(self):
         in_code = {
             name: value
-            for module in (classify, furniture, layout, ocr, pdf)
+            for module in (classify, furniture, layout, ocr, pdf, pipeline, sources)
             for name, value in vars(module).items()
             if name.isupper() and isinstance(value, (int, float)) and name not in UNCALIBRATED
         }

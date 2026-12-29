@@ -1,10 +1,14 @@
 import base64
 import io
 import zipfile
+from datetime import date
 from email.message import EmailMessage
 from pathlib import Path
 
 import pymupdf
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.drawing.image import Image as Picture
 from PIL import Image, ImageDraw, ImageFont
 
 BODY = (
@@ -225,4 +229,27 @@ def email(path: Path, image: Image.Image) -> Path:
     message.add_related(png(image), "image", "png", cid="<chart>")
     message.add_attachment(b"notes", "text", "plain", filename="notes.txt")
     path.write_bytes(message.as_bytes())
+    return path
+
+
+def workbook(path: Path, picture: Path) -> Path:
+    book = Workbook()
+    budget = book.active
+    budget.title = "Budget"
+    for row in (["Q1 budget"], [], ["Item", "Cost", "Share", "Due"], ["Rent", 1200.5, 0.075, date(2026, 3, 1)], ["A|B", 3], ["Total", "=SUM(B4:B5)"]):
+        budget.append(row)
+    budget["C4"].number_format = "0.0%"
+
+    def chart() -> BarChart:
+        bars = BarChart()
+        bars.add_data(Reference(budget, min_col=2, min_row=3, max_row=5))
+        return bars
+
+    budget.add_chart(chart(), "H1")
+    budget.add_image(Picture(picture), "H20")
+    notes = book.create_sheet("Notes")
+    notes["C3"] = "hello"
+    notes.sheet_state = "hidden"
+    book.create_chartsheet("Big").add_chart(chart())
+    book.save(path)
     return path
