@@ -10,6 +10,14 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "$1" >&2; exit 1; }
 
+case "${1:-}" in
+  "")
+    DOC2MD="$(command -v doc2md)" || fail "doc2md command not found. Install it first: pip3 install -e ."
+    DOC2MD="$(cd "$(dirname "$DOC2MD")" && pwd)/doc2md"
+    ;;
+  --standalone) [ "$(uname -m)" = arm64 ] || fail "The standalone app is built on Apple silicon." ;;
+  *) fail "Usage: mac/build.sh [--standalone]" ;;
+esac
 command -v swiftc >/dev/null || fail "Swift compiler not found. Install Apple's Command Line Tools first: xcode-select --install"
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || fail "The Mac app and Apple Vision helper require macOS 26 or newer. Use the command line with Tesseract on older versions."
 PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
@@ -58,31 +66,34 @@ write_launcher() {
   chmod +x "$APP/Contents/Resources/doc2md"
 }
 
+sign() {
+  local log
+  log="$(codesign --force --sign - "$@" 2>&1)" || fail "$log"
+}
+
 check_standalone() {
-  local home="$WORK/empty-home" sample="$WORK/sample.html"
+  local home="$WORK/empty-home" sample="$WORK/sample.pdf"
   mkdir -p "$home"
-  echo '<h1>It converts</h1>' > "$sample"
-  env -i HOME="$home" TMPDIR="$WORK" PATH=/usr/bin:/bin "$APP/Contents/Resources/doc2md" --no-vision "$sample" >/dev/null
-  grep -q '# It converts' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not convert a sample file."
+  (cd "$HERE/.." && "$APP/Contents/Resources/python/bin/python3" -B -c "import sys, pathlib; from tests import fixtures; fixtures.illustrated_pdf(pathlib.Path(sys.argv[1]))" "$sample")
+  env -i HOME="$home" TMPDIR="$home" PATH=/usr/bin:/bin "$APP/Contents/Resources/doc2md" --no-vision "$sample" >/dev/null
+  grep -q 'Quarterly report' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read a sample PDF."
+  grep -q 'INVOICE 4250' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read the text inside a picture."
+  [ "$(ls -A "$home")" = Downloads ] || fail "Converting left extra files behind: $(ls -A "$home")"
   codesign --verify --deep --strict "$APP" || fail "The packaged app's signature broke after running."
 }
 
 install_here() {
-  local doc2md
-  doc2md="$(command -v doc2md)" || fail "doc2md command not found. Install it first: pip3 install -e ."
-  doc2md="$(cd "$(dirname "$doc2md")" && pwd)/doc2md"
   mkdir -p "$BIN" "$APPS"
   mv "$WORK/doc2md-ocr" "$BIN/doc2md-ocr"
   echo "Installed Apple Vision OCR helper: $BIN/doc2md-ocr"
-  write_launcher "exec '$doc2md' \"\$@\""
-  codesign --force --sign - "$APP" 2>/dev/null
+  write_launcher "exec $(printf %q "$DOC2MD") \"\$@\""
+  sign "$APP"
   rm -rf "$APPS/doc2md.app"
   mv "$APP" "$APPS/"
   echo "Installed Mac app: $APPS/doc2md.app"
 }
 
 package_standalone() {
-  [ "$(uname -m)" = arm64 ] || fail "The standalone app is built on Apple silicon."
   local resources="$APP/Contents/Resources" out="$HERE/../dist"
   curl -fsSL "$PYTHON_URL" -o "$WORK/python.tar.gz"
   echo "$PYTHON_SHA256  $WORK/python.tar.gz" | shasum -a 256 -c - >/dev/null || fail "The Python download did not match its checksum."
@@ -98,7 +109,7 @@ package_standalone() {
   write_launcher 'here="$(cd "$(dirname "$0")" && pwd)"
 export DOC2MD_OCR="$here/../MacOS/doc2md-ocr"
 exec "$here/python/bin/python3" -I -B -m doc2md "$@"'
-  codesign --force --deep --sign - "$APP" 2>/dev/null
+  sign --deep "$APP"
   check_standalone
   mkdir -p "$out"
   rm -f "$out/doc2md-$VERSION.zip"

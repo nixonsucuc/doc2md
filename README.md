@@ -7,8 +7,8 @@ That is all there is to think about: no command to remember, no layout model to 
 <img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a presentation and a book, each converted and ready to copy">
 
 - **Scans work too.** Scanned pages come back as real paragraphs, headings, lists and tables.
-- **You can cite it.** Each page of a longer PDF opens with `<!-- page 12, printed 48 -->`, with the printed number when the page shows one. Running headers are gone.
-- **Pictures stay in place,** with any text in them quoted below. Diagrams can be described in words, once, by a model you choose.
+- **You can cite it.** PDFs of two pages or more mark each page with `<!-- page 12, printed 48 -->`, including the printed number when there is one. Running headers are gone.
+- **Pictures stay in place,** with any text in them quoted below. Gemini can describe diagrams in words; each description is kept for next time.
 - **It tells you what it missed.** Unread pages, skipped diagrams and failed ZIP entries are named at the end of the file.
 - **Documents are read on your machine.** Only images that look like diagrams can go to Gemini, and only if you add a key.
 
@@ -26,7 +26,7 @@ mac/build.sh        # puts doc2md.app in ~/Applications
 
 Keep the icon in your Dock or Finder sidebar and drop files on it. Each one gets a folder in `~/Downloads/doc2md`.
 
-On other systems, `pip3 install -e .` gives you the command line. Add `tesseract` to read scanned text (not scanned tables).
+On other systems, skip the last line and use the command line. Add `tesseract` to read scanned text (not scanned tables).
 
 ## Use
 

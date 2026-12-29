@@ -139,8 +139,10 @@ extension Job {
 enum Engine {
     @concurrent
     static func convert(_ file: URL, approved: Bool, apiKey: String) async throws -> Outcome {
+        let missingPart = Failure(error: "Part of doc2md is missing. Install it again.")
+        guard let launcher = Bundle.main.url(forResource: "doc2md", withExtension: nil) else { throw missingPart }
         let process = Process()
-        process.executableURL = Bundle.main.url(forResource: "doc2md", withExtension: nil)
+        process.executableURL = launcher
         process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + ["--", file.path]
 
         var environment = ProcessInfo.processInfo.environment
@@ -154,7 +156,7 @@ enum Engine {
         do {
             try process.run()
         } catch {
-            throw Failure(error: "Part of the app is missing. Install doc2md again.")
+            throw missingPart
         }
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
@@ -163,6 +165,8 @@ enum Engine {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let outcome = try? decoder.decode(Outcome.self, from: data) { return outcome }
         if let failure = try? decoder.decode(Failure.self, from: data) { throw failure }
-        throw Failure(error: "Conversion stopped unexpectedly. Run doc2md on this file in Terminal to see why.")
+        let commandNotFound: Int32 = 127
+        if process.terminationStatus == commandNotFound { throw missingPart }
+        throw Failure(error: "Conversion stopped unexpectedly. Check that the file opens in another app, then try again.")
     }
 }

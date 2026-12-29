@@ -14,7 +14,7 @@ from .model import Line, Reading, Table
 
 logger = logging.getLogger("doc2md")
 
-APPLE_VISION = Path(os.environ.get("DOC2MD_OCR", Path.home() / ".local" / "bin" / "doc2md-ocr"))
+APPLE_VISION = Path(os.environ.get("DOC2MD_OCR") or Path.home() / ".local" / "bin" / "doc2md-ocr")
 APPLE_VISION_TIMEOUT = 300
 APPLE_VISION_BATCH = 16
 CYRILLIC_LANGUAGES = {"bul", "rus", "srp", "ukr"}
