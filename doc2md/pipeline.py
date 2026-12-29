@@ -116,7 +116,8 @@ def convert(
         discard_decoration(document)
         diagrams = find_diagrams(document)
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
-        strip_furniture(document.pages)
+        for _, pages in document.files:
+            strip_furniture(pages)
         markdown = assemble(document, settings.vision_model)
 
     warnings = [*document.warnings]
@@ -177,12 +178,14 @@ def read_figures(document: Document, settings: Settings) -> None:
         if figure.kind is Kind.FLAT_ART:
             figure.kind = Kind.TEXT if figure.reading else Kind.DECORATION
 
-    blank = [
-        str(number) for number, page in enumerate(document.pages, 1)
-        if page.facsimile and page.facsimile.kind is Kind.SCAN and not page.facsimile.reading
-    ]
-    if blank:
-        document.warnings.append(f"OCR found no text on page {', '.join(blank)}")
+    for name, pages in document.files:
+        blank = [
+            str(number) for number, page in enumerate(pages, 1)
+            if page.facsimile and page.facsimile.kind is Kind.SCAN and not page.facsimile.reading
+        ]
+        if blank:
+            place = f" of {name}" if name else ""
+            document.warnings.append(f"OCR found no text on page {', '.join(blank)}{place}")
 
 
 def find_diagrams(document: Document) -> list[Figure]:

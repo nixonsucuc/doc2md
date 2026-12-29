@@ -3,13 +3,13 @@ from pathlib import Path
 
 from doc2md.furniture import strip_furniture
 from doc2md.layout import reflow
-from doc2md.model import Figure, Kind, Page
+from doc2md.model import Figure, Kind, Page, Unit
 from tests.support import column, line
 
 
 def scan(*edges, body="body text of this page"):
     reading = [*(line(text, bottom=0.96, width=0.1) for text in edges), *column(body, top=0.8)]
-    return Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=reading))
+    return Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=reading), unit=Unit.PAGE)
 
 
 def strip(pages):
@@ -30,7 +30,7 @@ class ScannedPages(unittest.TestCase):
         self.assertIn("MAKE YOU LAUGH", strip(pages)[0][1])
 
     def test_a_full_width_line_stays_however_often_it_repeats(self):
-        pages = [Page(facsimile=Figure(Path("scan"), reading=column("closing words", "x", top=0.05))) for _ in range(4)]
+        pages = [Page(facsimile=Figure(Path("scan"), reading=column("closing words", "x", top=0.05)), unit=Unit.PAGE) for _ in range(4)]
         self.assertTrue(all("closing words" in text for _, text in strip(pages)))
 
 
@@ -53,5 +53,5 @@ class PrintedNumbers(unittest.TestCase):
 
 class TextPages(unittest.TestCase):
     def test_repeated_first_and_last_lines_go(self):
-        pages = [Page(text=f"Annual Review\n\nBody {name}\n\n{number}") for name, number in (("a", 7), ("b", 8), ("c", 9))]
+        pages = [Page(text=f"Annual Review\n\nBody {name}\n\n{number}", unit=Unit.PAGE) for name, number in (("a", 7), ("b", 8), ("c", 9))]
         self.assertEqual(strip(pages), [("7", "Body a"), ("8", "Body b"), ("9", "Body c")])

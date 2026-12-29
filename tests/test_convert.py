@@ -1,4 +1,5 @@
 import json
+import zipfile
 from pathlib import Path
 
 from doc2md import ConversionError
@@ -134,6 +135,21 @@ class OtherFormats(Isolated):
         _, markdown = self.convert(self.save("street.png", fixtures.gradient_photo()))
         self.assertIn("Middle", markdown)
         self.gemini.assert_not_called()
+
+    def test_a_zip_reads_every_file_inside_and_names_what_it_could_not(self):
+        fixtures.report_pdf(self.tmp / "report.pdf")
+        source = self.tmp / "pack.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.write(self.tmp / "report.pdf", "papers/report.pdf")
+            for name in ("a.txt", "b.txt", "c.txt"):
+                archive.writestr(name, "same words")
+            archive.writestr("data.bin", "junk")
+            archive.writestr("broken.pdf", "junk")
+        result, markdown = self.convert(source)
+        self.assertIn("# papers/report.pdf\n\n<!-- page 1 -->\n\n# Section A", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+        self.assertEqual(markdown.count("same words"), 3)
+        self.assertEqual([warning.split()[0] for warning in result.warnings], ["data.bin", "broken.pdf"])
 
     def test_text_formats(self):
         for name, content, expected in (("a.csv", "region,units\nNorth,12\n", "| North | 12 |"), ("b.txt", "plain", "plain")):

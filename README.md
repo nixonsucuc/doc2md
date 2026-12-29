@@ -14,9 +14,9 @@ On other systems, install `tesseract` in place of `mac/build.sh`. It reads scann
 
 - **Scanned pages as real Markdown:** paragraphs, headings, lists and tables, rebuilt from where each line sits on the page.
 - **Pages you can cite.** Every PDF page opens with `<!-- page 12, printed 48 -->`. The printed number appears when the scan shows one. Running headers are gone.
-- **Images where they belong.** Pictures stay beside their paragraph with their text quoted under them. Logos are dropped. Photographs are linked and never uploaded.
+- **Images where they belong.** Pictures stay beside their paragraph with their text quoted under them. Logos are dropped. Photographs are linked, not uploaded.
 - **Diagrams described once.** Descriptions are marked as generated and kept, so converting again costs nothing.
-- **No silent gaps.** A page OCR could not read, or a diagram nobody described, is named in the output and in `report.json`.
+- **No silent gaps.** A page OCR could not read, a diagram nobody described, or a file in a ZIP that would not open is named in the output and in `report.json`.
 
 Reads PDF, DOCX, PPTX, EPUB, HTML, CSV, TXT, Markdown, JSON, XML, `.ipynb`, `.eml`, `.msg`, ZIP and images.
 
@@ -45,7 +45,7 @@ The exit status is 1 if any file failed. The others are still converted.
 
 ## Diagrams
 
-Set `GEMINI_API_KEY` to have diagrams described. The Mac app keeps its own key in `~/.config/doc2md/env`; the command line only uses the one in your environment. Without a key, nothing is uploaded and the image stays linked.
+Set `GEMINI_API_KEY` to have diagrams described. The Mac app keeps its own key in `~/.config/doc2md/env`; the command line only uses the one in your environment. Without a key, nothing is uploaded and the image stays linked. Telling a diagram from a photograph is a judgement, so use `--no-vision`, or the switch in Settings, for anything private.
 
 A diagram costs about 2,680 tokens. Three limits apply, in the app's Settings or `~/.config/doc2md/config.json`:
 

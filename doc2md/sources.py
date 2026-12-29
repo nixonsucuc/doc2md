@@ -1,18 +1,22 @@
 import io
+import re
+import tempfile
 import zipfile
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .images import ImageFolder, adopt_images, from_archive, from_folder
-from .model import Document, Page
+from .model import Document, Page, Unit
 from .pdf import read_pdf
 
+SLIDE_MARKER = re.compile(r"<!-- Slide number: \d+ -->\n?")
+
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"}
-ARCHIVES = {".docx", ".pptx", ".epub", ".zip"}
+PACKAGES = {".docx", ".pptx", ".epub"}
 TEXTS = {".html", ".htm", ".csv", ".txt", ".json", ".ipynb", ".msg", ".xml", ".md"}
-SUPPORTED = IMAGES | ARCHIVES | TEXTS | {".pdf", ".eml"}
+SUPPORTED = IMAGES | PACKAGES | TEXTS | {".pdf", ".eml", ".zip"}
 
 
 def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
@@ -24,11 +28,45 @@ def read_document(path: Path, images: ImageFolder, scans: ImageFolder) -> Docume
     if suffix == ".eml":
         return read_email(path, images)
 
+    if suffix == ".zip":
+        return read_archive(path, images, scans)
+
     markdown = to_markdown(path.read_bytes(), suffix)
-    if suffix in ARCHIVES:
-        with zipfile.ZipFile(path) as archive:
-            return Document([adopt_images(markdown, images, from_archive(archive))])
-    return Document([adopt_images(markdown, images, from_folder(path.parent))])
+    if suffix not in PACKAGES:
+        return Document([adopt_images(markdown, images, from_folder(path.parent))])
+    with zipfile.ZipFile(path) as package:
+        resolve = from_archive(package)
+        if suffix != ".pptx":
+            return Document([adopt_images(markdown, images, resolve)])
+        slides = [adopt_images(slide, images, resolve) for slide in SLIDE_MARKER.split(markdown)[1:]]
+    for slide in slides:
+        slide.unit = Unit.SLIDE
+    return Document(slides)
+
+
+def read_archive(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
+    document = Document([])
+    with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
+        for index, entry in enumerate(archive.infolist()):
+            name = PurePosixPath(entry.filename)
+            if entry.is_dir() or name.name.startswith(".") or "__MACOSX" in name.parts:
+                continue
+            if name.suffix.lower() not in SUPPORTED:
+                document.warnings.append(f"{entry.filename} was not converted: unknown format")
+                continue
+            member = Path(scratch, str(index), name.name)
+            member.parent.mkdir()
+            try:
+                member.write_bytes(archive.read(entry))
+                content = read_document(member, images, scans)
+            except Exception as error:
+                document.warnings.append(f"{entry.filename} was not converted: {error}")
+                continue
+            for page in content.pages:
+                page.file = f"{entry.filename}/{page.file}" if page.file else entry.filename
+            document.pages += content.pages
+            document.warnings += [f"{entry.filename}: {warning}" for warning in content.warnings]
+    return document
 
 
 def to_markdown(data: bytes, suffix: str) -> str:

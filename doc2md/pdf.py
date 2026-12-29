@@ -6,7 +6,7 @@ from pathlib import Path
 import fitz
 
 from .images import ImageFolder
-from .model import Document, Figure, Kind, Link, Page
+from .model import Document, Figure, Kind, Link, Page, Unit
 
 logger = logging.getLogger("doc2md")
 
@@ -41,7 +41,7 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
         document = Document(pages=[], title=declared_title(pdf))
         extracted_images: set[int] = set()
         for sheet, (text, ocr_reason) in zip(pdf, extract_text(path, pdf)):
-            page = Page(text=text, links=read_links(sheet))
+            page = Page(text=text, links=read_links(sheet), unit=Unit.PAGE)
             if ocr_reason:
                 page.facsimile = render(sheet, scans, Kind.SCAN)
             elif is_drawn_as_diagram(sheet):

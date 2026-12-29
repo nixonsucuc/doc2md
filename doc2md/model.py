@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import groupby
 from pathlib import Path
 
 
@@ -54,6 +55,12 @@ class Link:
     url: str
 
 
+class Unit(Enum):
+    PAGE = "page"
+    SLIDE = "slide"
+    WHOLE = "whole"
+
+
 @dataclass
 class Page:
     text: str = ""
@@ -61,6 +68,8 @@ class Page:
     links: list[Link] = field(default_factory=list)
     facsimile: Figure | None = None
     printed_number: str = ""
+    unit: Unit = Unit.WHOLE
+    file: str = ""
 
     @property
     def all_figures(self) -> list[Figure]:
@@ -72,6 +81,10 @@ class Document:
     pages: list[Page]
     title: str = ""
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def files(self) -> list[tuple[str, list[Page]]]:
+        return [(name, list(pages)) for name, pages in groupby(self.pages, key=lambda page: page.file)]
 
     @property
     def figures(self) -> list[Figure]:

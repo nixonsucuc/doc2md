@@ -2,7 +2,7 @@ import re
 import statistics
 from collections import Counter
 
-from .model import Line, Page
+from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
 MAX_WIDTH = 0.7
@@ -71,6 +71,7 @@ def remove_lines(page: Page, unwanted: set[str]) -> None:
 
 
 def strip_furniture(pages: list[Page]) -> None:
+    pages = [page for page in pages if page.unit is Unit.PAGE]
     edges = [edge_lines(page) for page in pages]
     appearances = Counter(key for lines in edges for key in {signature(line) for line in lines})
     running = {key for key, count in appearances.items() if key and count >= MIN_PAGES}

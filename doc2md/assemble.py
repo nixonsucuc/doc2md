@@ -1,23 +1,23 @@
 import re
 
 from .layout import reflow, rejoin_wrapped_words, vocabulary
-from .model import Document, Figure, Kind, Link, Page
+from .model import Document, Figure, Kind, Link, Page, Unit
 
 LEADING_HEADING = re.compile(r"\s*#{1,2}\s")
 
 
 def assemble(document: Document, vision_model: str) -> str:
-    bodies = [render_page(page, vision_model) for page in document.pages]
-    known = vocabulary(bodies)
-    bodies = [rejoin_wrapped_words(body, known) for body in bodies]
-    has_heading = bool(LEADING_HEADING.match("\n".join(bodies)))
-    if len(bodies) > 1:
-        bodies = [
-            join(anchor(number, page), body)
-            for number, (page, body) in enumerate(zip(document.pages, bodies), 1)
-        ]
-    title = f"# {document.title}" if document.title and not has_heading else ""
-    return join(title, *bodies) + "\n"
+    known = vocabulary([page.text for page in document.pages])
+    sections = []
+    for name, pages in document.files:
+        bodies = [rejoin_wrapped_words(render_page(page, vision_model), known) for page in pages]
+        if name:
+            sections.append(f"# {name}")
+        elif document.title and not LEADING_HEADING.match("\n".join(bodies)):
+            sections.append(f"# {document.title}")
+        for number, (page, body) in enumerate(zip(pages, bodies), 1):
+            sections += [anchor(number, page) if len(pages) > 1 else "", body]
+    return join(*sections) + "\n"
 
 
 def join(*blocks: str) -> str:
@@ -25,8 +25,10 @@ def join(*blocks: str) -> str:
 
 
 def anchor(number: int, page: Page) -> str:
+    if page.unit is Unit.WHOLE:
+        return ""
     printed = f", printed {page.printed_number}" if page.printed_number else ""
-    return f"<!-- page {number}{printed} -->"
+    return f"<!-- {page.unit.value} {number}{printed} -->"
 
 
 def render_page(page: Page, vision_model: str) -> str:
