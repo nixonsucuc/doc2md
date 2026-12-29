@@ -6,7 +6,7 @@ from itertools import groupby
 import pymupdf
 
 from .layout import split_marker
-from .words import WORD_GAP, TypedLine, Word, joined
+from .words import TypedLine, Word, joined
 
 MEANINGFUL = re.compile(r"[^\W\d_]{3}")
 SYMBOL_BULLET = re.compile(r"^(?:[\uE000-\uF8FF➢✓❖■□●○◆◇►⮚➤∙]|[o§](?= ))\s*")
@@ -58,7 +58,7 @@ def styled(words: list[Word]) -> str:
         content = joined(run)
         mark = STYLE_MARKS.get(style, "") if MEANINGFUL.search(content) else ""
         linked = f"[{content}]({url})" if url and url not in content else content
-        text += (" " if before and run[0].gap(before) > WORD_GAP else "") + f"{mark}{linked}{mark}"
+        text += (" " if before and run[0].stands_apart_from(before) else "") + f"{mark}{linked}{mark}"
         before = run[-1]
     return text
 

@@ -109,3 +109,16 @@ class TextPages(unittest.TestCase):
     def test_a_heading_under_its_own_running_head_stays(self):
         pages = [typed("# Overview\n\nBody", ["Overview"]) for _ in range(3)]
         self.assertEqual(strip(pages)[0][1], "# Overview\n\nBody")
+
+    def test_captions_and_totals_that_differ_stay(self):
+        pages = [typed("Body", [f"Table {number}. Loans by sector"]) for number in (4, 9, 2)]
+        self.assertEqual([page.header for page in pages], [page.header for page in (strip(pages), pages)[1]])
+
+    def test_a_repeated_notice_stays_once(self):
+        notice = "This label may not be the latest approved."
+        pages = [typed("Body", footer=[notice]) for _ in range(4)]
+        self.assertEqual([text.count(notice) for _, text in strip(pages)], [1, 0, 0, 0])
+
+    def test_page_of_pages_goes(self):
+        pages = [typed("Body", footer=[f"Page {number} of 31"]) for number in (3, 4, 5)]
+        self.assertEqual({text for _, text in strip(pages)}, {"Body"})

@@ -61,7 +61,9 @@ Measured on 23 public PDFs, 965 pages (29 December 2026, PyMuPDF 2.3, pypdfium2 
 | `SIDEWAYS_MIN_SHARE` | 0.8 | Share of letters set sideways that turns the page. |
 | `REDACTION_INSET` | 0.3 | Of the text's height. Without it, erasing an unseen line also erased a visible line 11 points below. |
 | `CONTRAST_MAX_LONG_SIDE` | 2600 | Pixels. A 60,000-point page cannot be drawn at full size. |
-| `GARBLED_MIN_SHARE` | 0.1 | Share of letters the font cannot name. A broken paper had 71% on a typical page; the other 22 files had none that high. |
+| `GARBLED_MIN_SHARE` | 0.05 | Share of letters the font cannot name, leader dots aside. A Treasury statement with every table digit swapped measured 8.6%; an earlier paper 71%. |
+| `STAMP_MAX_WORDS` | 30 | A page-wide image with no more typed words than this is a scan with a stamp on it. |
+| `DRAWN_MAX_IMAGE_COVER` | 0.5 | A chart less covered by images than this keeps its typed labels; text recognition turned 7,160.0 into 7.160.0. |
 | `HEADING_MIN_SHARE` | 0.04 | A heading size used by fewer than this share of a document's headings takes the level of the nearest common size. Without it, a 303-page report put its chart titles at level 6. |
 | `DEEPEST_HEADING` | 6 | Markdown has no seventh level. |
 | `HIDDEN_MIN_WHITENESS` | 0.95 | Print-shop notes in a government report are pure white. |
@@ -115,6 +117,7 @@ Findings that cost time to learn:
 |---|---|---|
 | `EDGE_BAND` | 0.08 | Top and bottom share of the page where headers live. |
 | `MAX_WIDTH` | 0.7 | Headers ran 0.20× the median line width; body text 1.00×. Weighed by characters, the running head on a scan of five lines a page is 0.32×. |
+| `SENTENCE_MIN_WORDS` | 5 | A repeated full sentence, such as a legal notice, stays on the first page that has it. |
 | `MIN_PAGES` | 3 | On a 28-page sample the title repeated on 24 pages but the chapter author on only 8. |
 
 A number that stays the same on every page, such as the year in `ANNUAL REVIEW 2025`, is not a page number. Each repeated line is counted on its own.

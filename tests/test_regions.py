@@ -8,7 +8,7 @@ from doc2md.regions import Region, Role
 from doc2md.second_reading import SecondReader
 from doc2md.tables import fill_table
 from doc2md.typeset import items, paragraph
-from doc2md.words import TypedLine, Word
+from doc2md.words import TypedLine, Word, joined, raise_marks, spell
 from tests import fixtures
 from tests.support import Isolated
 
@@ -73,6 +73,23 @@ class Typesetting(unittest.TestCase):
         style = pymupdf.TEXT_FONT_MONOSPACED
         lines = [typed("GET /", style=style), TypedLine((word("Host:", 12, 14, style),))]
         self.assertEqual(paragraph(lines), "```\nGET /\n  Host:\n```")
+
+
+class Spelling(unittest.TestCase):
+    def spelled(self, *letters):
+        spans = [
+            {"alpha": 255, "char_flags": 16, "font": "Helv", "flags": 0, "size": size, "chars": [
+                {"c": character, "bbox": (left, top, left + 4, top + size), "origin": (left, top + size)}
+            ]}
+            for character, left, top, size in letters
+        ]
+        return joined(raise_marks(TypedLine(tuple(spell({"dir": (1, 0), "spans": spans})))).words)
+
+    def test_a_small_raised_mark_is_not_part_of_the_number(self):
+        self.assertEqual(self.spelled(("2", 0, 0, 5), ("1", 4, 0, 10), ("8", 8, 0, 10)), "<sup>2</sup>18")
+
+    def test_a_typed_space_counts_however_narrow(self):
+        self.assertEqual(self.spelled(("a", 0, 0, 10), (" ", 4, 0, 10), ("b", 5, 0, 10)), "a b")
 
 
 class HeadingLevels(unittest.TestCase):

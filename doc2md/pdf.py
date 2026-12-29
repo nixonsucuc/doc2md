@@ -24,8 +24,11 @@ DIAGRAM_MAX_LINE_LENGTH = 20.0
 DIAGRAM_MAX_IMAGES = 2
 
 ORIGINAL_MIN_COVER = 0.9
-GARBLED_MIN_SHARE = 0.1
+GARBLED_MIN_SHARE = 0.05
+STAMP_MAX_WORDS = 30
+DRAWN_MAX_IMAGE_COVER = 0.5
 UNKNOWN_CHARACTER = "\N{REPLACEMENT CHARACTER}"
+LEADER_DOTS = re.compile(rf"(?<=[\w),.:])\s*{UNKNOWN_CHARACTER}[{UNKNOWN_CHARACTER}\s]{{2,}}(?=[|\d$(–—-])")
 
 MARKED_TEXT = {"Highlight": "Highlighted", "Underline": "Underlined", "Squiggly": "Underlined", "StrikeOut": "Crossed out"}
 STICKY_NOTE = "Text"
@@ -97,7 +100,7 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool 
                     continue
                 if unseen[index]:
                     findings.hidden.append(number)
-                if any(regions.is_background(sheet, pymupdf.Rect(image["bbox"])) for image in sheet.get_image_info()):
+                if has_background(sheet):
                     findings.backgrounds.append(number)
                 if is_drawn_as_diagram(sheet, layout):
                     page.facsimile = render(sheet, sheet.rect, images, Kind.DIAGRAM)
@@ -131,14 +134,19 @@ def compose(page: Page, sheet: pymupdf.Page, layout: list[Region], images: Image
 
 
 def is_garbled(layout: list[Region]) -> bool:
-    text = "".join("".join(region.text.split()) for region in layout)
+    text = "".join(LEADER_DOTS.sub("", "\n".join(region.text for region in layout)).split())
     return bool(text) and text.count(UNKNOWN_CHARACTER) / len(text) >= GARBLED_MIN_SHARE
 
 
 def is_scanned(sheet: pymupdf.Page, layout: list[Region]) -> bool:
-    if any(region.text for region in layout):
-        return False
+    words = sum(len(region.text.split()) for region in layout)
+    if words:
+        return words <= STAMP_MAX_WORDS and has_background(sheet)
     return bool(sheet.get_image_info() or sheet.get_cdrawings())
+
+
+def has_background(sheet: pymupdf.Page) -> bool:
+    return any(regions.is_background(sheet, pymupdf.Rect(image["bbox"])) for image in sheet.get_image_info())
 
 
 def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
@@ -160,7 +168,8 @@ def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[
     seen.add(fingerprint)
     figure = folder.add(data, f"page{sheet.number + 1}")
     figure.reading = list(region.lines)
-    figure.is_read = bool(region.lines) and not placed
+    covered = sum(abs(pymupdf.Rect(image["bbox"]) & region.area) for image in placed)
+    figure.is_read = bool(region.lines) and covered < DRAWN_MAX_IMAGE_COVER * abs(region.area)
     return figure
 
 

@@ -7,6 +7,7 @@ from .model import Line, Page, Unit
 EDGE_BAND = 0.08
 MAX_WIDTH = 0.7
 MIN_PAGES = 3
+SENTENCE_MIN_WORDS = 5
 
 ROMAN = r"(?=[ivxlc]{2})c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 NUMBER = rf"[1-9]\d{{0,3}}|{ROMAN}"
@@ -70,6 +71,21 @@ def keys(text: str, index: int) -> set[str]:
     return {signature(text), f"page{numeric(number) - index}" if number else ""} - {""}
 
 
+def typed_keys(text: str, index: int) -> set[str]:
+    found = {literal(text)}
+    for number in re.finditer(r"\d+", text):
+        found.add(literal(f"{text[:number.start()]}#{int(number.group()) - index}#{text[number.end():]}"))
+    return (found | {key for key in keys(text, index) if key.startswith("page")}) - {""}
+
+
+def literal(text: str) -> str:
+    return re.sub(r"[^\w#-]+", "", text.lower())
+
+
+def is_sentence(text: str) -> bool:
+    return len(text.split()) >= SENTENCE_MIN_WORDS and text.endswith((".", "!", "?"))
+
+
 def wording(text: str) -> str:
     return signature(text).replace("#", "")
 
@@ -86,24 +102,26 @@ def strip_furniture(pages: list[Page]) -> None:
     pages = [page for page in pages if page.unit is Unit.PAGE]
     label_openings(pages)
     edges = [
-        [*scanned_edges(page), *((plain(text), text) for text in (*page.header, *page.footer))] for page in pages
+        [*((text, line, keys(text, index)) for text, line in scanned_edges(page)),
+         *((plain(text), text, typed_keys(plain(text), index)) for text in (*page.header, *page.footer))]
+        for index, page in enumerate(pages)
     ]
-    appearances = Counter(
-        key for index, found in enumerate(edges) for key in set().union(*(keys(text, index) for text, _ in found))
-    )
+    appearances = Counter(key for found in edges for key in set().union(*(known for _, _, known in found)))
     running = {key for key, count in appearances.items() if count >= MIN_PAGES}
     counts = {
         key: keep_ascending([
-            next((page_number(text) for text, _ in found if key in keys(text, index)), "")
-            for index, found in enumerate(edges)
+            next((page_number(text) for text, _, known in found if key in known), "") for found in edges
         ])
         for key in running
     }
 
     numbers = []
+    stated: set[str] = set()
     for index, (page, found) in enumerate(zip(pages, edges)):
-        repeated = {key: edge for text, edge in found for key in keys(text, index) & running}
-        gone = list(repeated.values())
+        repeated = {key: edge for _, edge, known in found for key in known & running}
+        first_statements = [edge for text, edge, _ in found if is_sentence(text) and text not in stated]
+        stated |= {text for text, _, _ in found}
+        gone = [edge for edge in repeated.values() if edge not in first_statements]
         page.header = [text for text in page.header if text not in gone]
         page.footer = [text for text in page.footer if text not in gone]
         if page.facsimile:

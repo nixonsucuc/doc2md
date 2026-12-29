@@ -31,11 +31,23 @@ class Word:
     style: int = 0
     raised: bool = False
     url: str = ""
+    spaced: bool = False
 
     def gap(self, other: "Word") -> float:
         if abs(self.baseline - other.baseline) > RAISED_TOUCHING_LIFT * max(self.size, other.size):
             return math.inf
         return max(self.start - other.end, other.start - self.end) / max(self.size, other.size)
+
+    def stands_apart_from(self, before: "Word") -> bool:
+        return self.spaced or self.gap(before) > WORD_GAP
+
+    def continues(self, word: "Word") -> bool:
+        larger = max(self.size, word.size)
+        changes_level = (
+            min(self.size, word.size) <= RAISED_MAX_SIZE * larger
+            and abs(self.baseline - word.baseline) > RAISED_MIN_LIFT * larger
+        )
+        return self.gap(word) <= WORD_GAP and self.raised == word.raised and not changes_level
 
     def extended(self, letter: "Word") -> "Word":
         return replace(
@@ -64,7 +76,7 @@ class TypedLine:
 def joined(words: tuple[Word, ...] | list[Word]) -> str:
     text = ""
     for before, word in zip([None, *words], words):
-        text += (" " if before and word.gap(before) > WORD_GAP else "") + (f"<sup>{word.text}</sup>" if word.raised else word.text)
+        text += (" " if before and word.stands_apart_from(before) else "") + (f"<sup>{word.text}</sup>" if word.raised else word.text)
     return text
 
 
@@ -83,6 +95,7 @@ def read_lines(sheet: pymupdf.Page) -> list[TypedLine]:
 def spell(line: dict) -> Iterator[Word]:
     across, down = line["dir"]
     word: Word | None = None
+    spaced = False
     for span in line["spans"]:
         painted = span["alpha"] and span["char_flags"] & PAINTED
         if not (painted or span["char_flags"] & CLIPPED):
@@ -92,16 +105,17 @@ def spell(line: dict) -> Iterator[Word]:
             if character["c"].isspace():
                 if word:
                     yield word
-                word = None
+                word, spaced = None, True
                 continue
             box = pymupdf.Rect(character["bbox"])
             along = [x * across + y * down for x in (box.x0, box.x1) for y in (box.y0, box.y1)]
             x, y = character["origin"]
             letter = Word(
                 character["c"].translate(ticks), box, min(along), max(along), y * across - x * down, span["size"],
-                span["flags"] & STYLES, bool(span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT),
+                span["flags"] & STYLES, bool(span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT), spaced=spaced,
             )
-            if word and letter.gap(word) <= WORD_GAP and letter.raised == word.raised:
+            spaced = False
+            if word and letter.continues(word):
                 word = word.extended(letter)
             else:
                 if word:
