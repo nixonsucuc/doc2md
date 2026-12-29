@@ -1,6 +1,8 @@
 import json
 import re
 import zipfile
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from unittest import mock
 
@@ -51,7 +53,7 @@ class Pdf(Isolated):
     def test_an_unreadable_scan_is_reported(self):
         self.ocr_returns([])
         result, _ = self.convert(fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo()))
-        self.assertEqual(result.warnings, ["OCR found no text on page 1"])
+        self.assertEqual(result.warnings, ["No text found on scanned page 1"])
 
     def test_words_split_across_scanned_lines_use_the_whole_document(self):
         readings = iter([column("attention-based models"), column("an attention-", "based famil-", "iarity")])
@@ -142,7 +144,7 @@ class OtherFormats(Isolated):
         self.enter(mock.patch("doc2md.ocr.read_images", return_value={}))
         result, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box")))
         self.assertIn("![", markdown)
-        self.assertEqual(result.warnings, ["OCR failed on 1 image"])
+        self.assertEqual(result.warnings, ["Could not read text in 1 image"])
 
     def test_image_names_may_hold_spaces_and_brackets(self):
         self.ocr_returns(column("words"))
@@ -154,8 +156,8 @@ class OtherFormats(Isolated):
     def test_images_that_cannot_be_opened_are_named(self):
         body = '<p>Text</p><img alt="Sketch" src="data:image/svg+xml;base64,PHN2Zy8+"><img src="gone.png">'
         result, markdown = self.convert(fixtures.html(self.tmp / "page.html", body))
-        self.assertEqual(result.warnings, ["2 images could not be opened: Sketch, gone.png"])
-        self.assertIn("<!-- doc2md: 2 images could not be opened: Sketch, gone.png -->", markdown)
+        self.assertEqual(result.warnings, ["Could not open 2 images: Sketch, gone.png"])
+        self.assertIn("<!-- doc2md: Could not open 2 images: Sketch, gone.png -->", markdown)
 
     def test_images_with_the_same_name_are_told_apart_or_reported(self):
         self.ocr_returns(column("words"))
@@ -165,7 +167,7 @@ class OtherFormats(Isolated):
         self.assertEqual((result.images, result.warnings), (2, []))
         ambiguous = {f"ch{n}/page.xhtml": '<img src="fig.png">' for n in (1, 2)}
         result, _ = self.convert(fixtures.epub(self.tmp / "unclear.epub", ambiguous, images))
-        self.assertEqual((result.images, result.warnings), (0, ["2 images could not be opened: fig.png"]))
+        self.assertEqual((result.images, result.warnings), (0, ["Could not open 2 images: fig.png"]))
 
     def test_hyphens_in_typed_text_are_untouched(self):
         content = "Section Alpha-\nIntroduction\n\nfoo- bar"
@@ -208,7 +210,16 @@ class OtherFormats(Isolated):
         fixtures.email(source, fixtures.text_image("TOTAL"))
         content = source.read_bytes()
         source.write_bytes(re.sub(rb"iVBOR[A-Za-z0-9+/=\n]+", b"AAAA\n", content))
-        self.assertEqual(self.convert(source)[0].warnings, ["1 image could not be opened: cid:chart"])
+        self.assertEqual(self.convert(source)[0].warnings, ["Could not open 1 image: cid:chart"])
+
+    def test_the_same_picture_attached_twice_appears_once(self):
+        self.ocr_returns(column("TOTAL 777"))
+        source = fixtures.email(self.tmp / "message.eml", fixtures.text_image("TOTAL 777"))
+        message = BytesParser(policy=policy.default).parsebytes(source.read_bytes())
+        for name in ("one.png", "two.png"):
+            message.add_attachment(fixtures.png(fixtures.text_image("AGAIN")), "image", "png", filename=name)
+        source.write_bytes(message.as_bytes())
+        self.assertEqual(self.convert(source)[1].count("](images/"), 2)
 
     def test_a_picture_kept_in_one_file_survives_being_decoration_in_another(self):
         self.ocr_returns([])
@@ -244,7 +255,7 @@ class OtherFormats(Isolated):
         self.assertIn("# papers/report.pdf\n\n<!-- page 1 -->\n\n# Section A", markdown)
         self.assertNotIn("ANNUAL REVIEW", markdown)
         self.assertEqual(markdown.count("same words"), 3)
-        self.assertEqual([warning.split()[0] for warning in result.warnings], ["data.bin", "broken.pdf"])
+        self.assertEqual([warning.split(":")[0] for warning in result.warnings], ["data.bin", "broken.pdf"])
 
     def test_text_formats(self):
         for name, content, expected in (("a.csv", "region,units\nNorth,12\n", "| North | 12 |"), ("b.txt", "plain", "plain")):

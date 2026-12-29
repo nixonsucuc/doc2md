@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import Observation
+import SwiftUI
 
 struct Outcome: Decodable {
     let markdown: String
@@ -15,12 +16,13 @@ struct Outcome: Decodable {
     let warnings: [String]
 
     var file: URL { URL(filePath: markdown) }
+    var text: String? { try? String(contentsOf: file, encoding: .utf8) }
     var awaitsApproval: Bool { undescribedReason == "approval" }
     var unansweredWarnings: [String] { awaitsApproval ? Array(warnings.dropLast()) : warnings }
 
     var summary: String {
         var facts = [counted(pages, "page")]
-        if pagesReadByOcr > 0 { facts.append("\(pagesReadByOcr) read by OCR") }
+        if pagesReadByOcr > 0 { facts.append("\(pagesReadByOcr) scanned") }
         let described = diagramsDescribed + diagramsReused
         if described > 0 { facts.append("\(counted(described, "diagram")) described") }
         if tokens > 0 { facts.append("\(tokens.formatted()) tokens") }
@@ -47,6 +49,7 @@ final class Job: Identifiable {
 
     let source: URL
     var state = State.waiting
+    var wasCopied = false
     var approved = false
 
     init(source: URL) { self.source = source }
@@ -57,6 +60,7 @@ final class Conversions {
     private(set) var jobs: [Job] = []
     var isTargeted = false
     var isChoosing = false
+    var selection: Set<Job.ID> = []
     private var queue: [Job] = []
     private var isRunning = false
     private let preferences: PreferenceStore
@@ -82,6 +86,12 @@ final class Conversions {
 
     func clear() { jobs.removeAll { !$0.isPending } }
 
+    func remove(_ ids: Set<Job.ID>) { jobs.removeAll { ids.contains($0.id) && !$0.isPending } }
+
+    func markdown(of ids: Set<Job.ID>) -> [String] {
+        jobs.filter { ids.contains($0.id) }.compactMap { $0.outcome?.text }
+    }
+
     private func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -104,6 +114,20 @@ final class Conversions {
 }
 
 extension Job {
+    var outcome: Outcome? {
+        if case .finished(let outcome) = state { outcome } else { nil }
+    }
+
+    func copyMarkdown() async {
+        guard let text = outcome?.text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        AccessibilityNotification.Announcement("Copied").post()
+        wasCopied = true
+        try? await Task.sleep(for: .seconds(1.5))
+        wasCopied = false
+    }
+
     var isPending: Bool {
         switch state {
         case .waiting, .converting: true
@@ -130,7 +154,7 @@ enum Engine {
         do {
             try process.run()
         } catch {
-            throw Failure(error: "doc2md is not where it was. Install it again, then run mac/build.sh.")
+            throw Failure(error: "Could not find the doc2md command. Run pip3 install -e . and mac/build.sh to rebuild the app.")
         }
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
@@ -139,6 +163,6 @@ enum Engine {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let outcome = try? decoder.decode(Outcome.self, from: data) { return outcome }
         if let failure = try? decoder.decode(Failure.self, from: data) { throw failure }
-        throw Failure(error: "doc2md stopped unexpectedly. Run it in Terminal to see why.")
+        throw Failure(error: "Conversion stopped unexpectedly. Run doc2md on this file in Terminal to see why.")
     }
 }

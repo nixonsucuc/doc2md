@@ -25,13 +25,13 @@ final class ModelCatalog {
 
     func refresh(apiKey: String) async {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty { models = [] }
         guard !key.isEmpty, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
         var request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")!)
         request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let listing = try? JSONDecoder().decode(Listing.self, from: data)
-        else { return }
-        models = listing.models.filter(\.isGeneralPurpose).sorted {
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return }
+        let listed = (try? JSONDecoder().decode(Listing.self, from: data))?.models ?? []
+        models = listed.filter(\.isGeneralPurpose).sorted {
             $0.followsReleases == $1.followsReleases
                 ? $0.title.localizedStandardCompare($1.title) == .orderedDescending
                 : $0.followsReleases

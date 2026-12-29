@@ -45,12 +45,12 @@ class Unsent(Enum):
 
 
 EXPLANATIONS = {
-    Unsent.DISABLED: "vision is off",
-    Unsent.NO_KEY: "there is no Gemini API key",
-    Unsent.APPROVAL: "that many needs your approval (--vision-ok)",
-    Unsent.CAP: "the per-document cap was reached",
-    Unsent.BUDGET: "today's token budget is spent",
-    Unsent.FAILED: "Gemini did not answer",
+    Unsent.DISABLED: "diagram descriptions are off",
+    Unsent.NO_KEY: "no Gemini API key is set; add one in Settings or set GEMINI_API_KEY",
+    Unsent.APPROVAL: "waiting for your approval; run again with --vision-ok",
+    Unsent.CAP: "document limit reached; run again to describe the rest",
+    Unsent.BUDGET: "daily limit reached; try again tomorrow or raise it in Settings",
+    Unsent.FAILED: "Gemini did not return a description",
 }
 
 
@@ -77,7 +77,7 @@ class Ledger:
         try:
             entry = json.loads(self.path.read_text("utf-8"))
             return {"date": str(entry["date"]), "tokens": int(entry["tokens"]),
-                    "typical_cost": int(entry.get("typical_cost", UNMEASURED_COST))}
+                    "typical_cost": int(entry.get("typical_cost") or UNMEASURED_COST)}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {"date": "", "tokens": 0, "typical_cost": UNMEASURED_COST}
 
@@ -89,6 +89,8 @@ class Ledger:
         return self.read()["typical_cost"]
 
     def record(self, tokens: int) -> None:
+        if tokens <= 0:
+            return
         entry = {
             "date": date.today().isoformat(),
             "tokens": self.spent_today() + tokens,
@@ -119,9 +121,10 @@ class DescriptionCache:
 
 @dataclass(frozen=True)
 class Answer:
-    text: str
-    tokens: int
-    model: str
+    text: str = ""
+    tokens: int = 0
+    model: str = ""
+    problem: str = ""
 
 
 def ask_gemini(image: Path, model: str, api_key: str) -> Answer:
@@ -140,7 +143,8 @@ def ask_gemini(image: Path, model: str, api_key: str) -> Answer:
             store=False,
         )
     tokens = (interaction.usage and interaction.usage.total_tokens) or 0
-    return Answer((interaction.output_text or "").strip(), tokens, interaction.model or model)
+    problem = next((error.message for error in interaction.errors or [] if error.message), "")
+    return Answer((interaction.output_text or "").strip(), tokens, interaction.model or model, problem)
 
 
 def uploadable(image: Path) -> tuple[bytes, str]:
@@ -159,8 +163,8 @@ def explain(error: Exception) -> str:
     try:
         message = body["error"]["message"]
     except (KeyError, TypeError):
-        message = str(error)
-    return " ".join(message.split())[:ERROR_MAX_LENGTH]
+        message = None
+    return message if isinstance(message, str) and message else str(error)
 
 
 def refusal(wanted: int, settings: Settings, enabled: bool, api_key: str, approved: bool) -> Unsent | None:
@@ -205,12 +209,7 @@ def describe(figures: list[Figure], settings: Settings, *, enabled: bool, approv
         try:
             answer = ask_gemini(figure.path, settings.vision_model, api_key)
         except Exception as error:
-            outcome.error = explain(error)
-            failures += 1
-            if failures == FAILURES_BEFORE_STOPPING:
-                break
-            continue
-        failures = 0
+            answer = Answer(problem=explain(error))
         ledger.record(answer.tokens)
         outcome.tokens += answer.tokens
         if answer.text:
@@ -220,6 +219,12 @@ def describe(figures: list[Figure], settings: Settings, *, enabled: bool, approv
             outcome.reused += len(copies)
             for same in (figure, *copies):
                 same.description = description
+            failures = 0
+            continue
+        outcome.error = " ".join(answer.problem.split())[:ERROR_MAX_LENGTH] or outcome.error
+        failures += 1
+        if failures == FAILURES_BEFORE_STOPPING:
+            break
 
     outcome.undescribed = sum(not figure.description for figure in figures)
     outcome.undescribed_tokens = ledger.typical_cost() * sum(not figure.description for figure, *_ in pending.values())

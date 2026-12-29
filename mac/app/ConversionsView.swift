@@ -10,16 +10,20 @@ struct ConversionsView: View {
                 ContentUnavailableView {
                     Label("Drop documents here", systemImage: "arrow.down.document")
                 } description: {
-                    Text("PDF, Word, PowerPoint, EPUB, email, web pages and images become Markdown.")
+                    Text("Turn PDFs, Office files, EPUBs, emails, web pages and images into Markdown files.")
                 } actions: {
                     Button("Choose Files…") { conversions.isChoosing = true }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
                 }
             } else {
-                List(conversions.jobs) { job in
-                    JobRow(job: job) { conversions.approve(job) }
+                List(conversions.jobs, selection: $conversions.selection) { job in
+                    JobRow(job: job, approve: { conversions.approve(job) }, remove: { conversions.remove([job.id]) })
                 }
+                .onCopyCommand {
+                    conversions.markdown(of: conversions.selection).map { NSItemProvider(object: $0 as NSString) }
+                }
+                .onDeleteCommand { conversions.remove(conversions.selection) }
                 .listStyle(.inset)
                 .animation(.default, value: conversions.jobs.map(\.id))
             }
@@ -44,8 +48,9 @@ struct ConversionsView: View {
         }
         .toolbar {
             ToolbarItemGroup {
-                Button("Clear Finished", systemImage: "checklist.checked") { conversions.clear() }
-                    .disabled(!conversions.hasFinishedJobs)
+                if conversions.hasFinishedJobs {
+                    Button("Clear") { conversions.clear() }.help("Clear finished files from this list")
+                }
                 Button("Add Files", systemImage: "plus") { conversions.isChoosing = true }
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
             }
@@ -56,21 +61,39 @@ struct ConversionsView: View {
 struct JobRow: View {
     let job: Job
     let approve: () -> Void
+    let remove: () -> Void
 
     var body: some View {
+        if let outcome = job.outcome {
+            row.draggable(outcome.file).contextMenu {
+                Button("Copy Markdown", action: copy)
+                Button("Show in Finder") { reveal(outcome.file) }
+                Divider()
+                Button("Remove from List", action: remove)
+            }
+        } else {
+            row
+        }
+    }
+
+    private var name: String { job.source.lastPathComponent }
+
+    private var row: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: job.source.path))
                 .resizable()
                 .frame(width: 32, height: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.source.lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 status
             }
             Spacer(minLength: 8)
             actions
         }
         .padding(.vertical, 6)
+        .contentShape(.rect)
     }
 
     @ViewBuilder private var status: some View {
@@ -80,55 +103,80 @@ struct JobRow: View {
         case .converting:
             Text(job.approved ? "Describing diagrams…" : "Converting…").foregroundStyle(.secondary)
         case .failed(let message):
-            Label(message, systemImage: "xmark.octagon").foregroundStyle(.red).textSelection(.enabled)
+            Notice(message, systemImage: "xmark.octagon.fill", tint: .red)
         case .finished(let outcome):
             Text(outcome.summary).foregroundStyle(.secondary)
             if outcome.awaitsApproval {
-                Button(approvalTitle(outcome), action: approve).controlSize(.small).padding(.top, 2)
+                Text(cost(of: outcome)).font(.callout).foregroundStyle(.secondary)
+                Button("Describe Diagrams", action: approve).controlSize(.small)
             }
-            ForEach(outcome.unansweredWarnings, id: \.self) { warning in
-                Label(warning, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.secondary)
+            ForEach(outcome.unansweredWarnings, id: \.self) {
+                Notice($0, systemImage: "exclamationmark.triangle.fill", tint: .orange)
             }
         }
     }
 
     @ViewBuilder private var actions: some View {
         switch job.state {
-        case .waiting, .failed:
+        case .waiting:
             EmptyView()
         case .converting:
             ProgressView().controlSize(.small)
+        case .failed:
+            Button("Remove from List", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Remove from list")
+                .accessibilityLabel("Remove \(name) from list")
         case .finished(let outcome):
-            HStack(spacing: 4) {
-                Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 4)
-                    .contentShape(.rect)
-                    .draggable(outcome.file)
-                    .help("Drag the Markdown file")
-                    .accessibilityHidden(true)
-                Button("Copy Markdown", systemImage: "document.on.document") { copy(outcome.file) }
-                    .help("Copy the Markdown")
-                Button("Show in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([outcome.file])
+            HStack(spacing: 8) {
+                Button(action: copy) {
+                    Label(job.wasCopied ? "Copied" : "Copy", systemImage: job.wasCopied ? "checkmark" : "document.on.document")
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 64)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
-                .help("Show in Finder")
+                .controlSize(.small)
+                .help("Copy the Markdown, or drag the row into a chat")
+                .accessibilityLabel("Copy Markdown of \(name)")
+                Button("Show in Finder", systemImage: "folder") { reveal(outcome.file) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Show in Finder")
+                    .accessibilityLabel("Show \(name) in Finder")
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
         }
     }
 
-    private func approvalTitle(_ outcome: Outcome) -> String {
-        let share = Double(outcome.undescribedTokens) / Double(outcome.dailyBudget)
-        return "Describe \(counted(outcome.diagramsUndescribed, "diagram")) for about "
-            + "\(outcome.undescribedTokens.formatted()) tokens (\(share.formatted(.percent.precision(.fractionLength(0)))) of today)"
+    private func cost(of outcome: Outcome) -> String {
+        let share = Double(outcome.undescribedTokens) / Double(max(outcome.dailyBudget, 1))
+        return "\(counted(outcome.diagramsUndescribed, "diagram")) left as \(outcome.diagramsUndescribed == 1 ? "an image" : "images"). "
+            + "Describing takes about \(outcome.undescribedTokens.formatted()) tokens, "
+            + "\(share.formatted(.percent.precision(.fractionLength(0)))) of your daily limit."
     }
 
-    private func copy(_ file: URL) {
-        guard let markdown = try? String(contentsOf: file, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(markdown, forType: .string)
+    private func copy() { Task { await job.copyMarkdown() } }
+
+    private func reveal(_ file: URL) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+}
+
+struct Notice: View {
+    let message: String
+    let systemImage: String
+    let tint: Color
+
+    init(_ message: String, systemImage: String, tint: Color) {
+        self.message = message
+        self.systemImage = systemImage
+        self.tint = tint
+    }
+
+    var body: some View {
+        Label {
+            Text(message).textSelection(.enabled)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(tint)
+        }
+        .font(.callout)
     }
 }

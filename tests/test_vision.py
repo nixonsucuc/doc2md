@@ -78,8 +78,8 @@ class Describing(Isolated):
     def test_a_diagram_left_out_is_named_in_the_markdown_after_every_other_warning(self):
         self.source.write_text(self.source.read_text().replace("</body>", '<img src="gone.png"></body>'))
         result, markdown = self.convert(self.source, use_vision=False)
-        self.assertEqual(result.warnings, ["1 image could not be opened: gone.png", "3 diagrams not described: vision is off"])
-        self.assertTrue(markdown.endswith("<!-- doc2md: 3 diagrams not described: vision is off -->\n"))
+        self.assertEqual(result.warnings, ["Could not open 1 image: gone.png", "3 diagrams not described: diagram descriptions are off"])
+        self.assertTrue(markdown.endswith("<!-- doc2md: 3 diagrams not described: diagram descriptions are off -->\n"))
 
     def test_yesterdays_spending_is_forgotten(self):
         self.configure(vision_daily_budget=9000)
@@ -102,11 +102,23 @@ class Describing(Isolated):
         self.assertEqual(self.outcome(), (0, 3, "failed"))
         self.assertEqual(self.gemini.call_count, 2)
 
+    def test_empty_answers_count_as_failures_and_say_why(self):
+        self.gemini.return_value = Answer(problem="backend overload")
+        result, _ = self.convert(self.source)
+        self.assertEqual(self.gemini.call_count, 2)
+        self.assertIn("backend overload", result.warnings[0])
+
+    def test_answers_without_a_cost_do_not_lower_the_estimate(self):
+        before, _ = self.convert(self.source, use_vision=False)
+        self.gemini.return_value = Answer(problem="backend overload")
+        after, _ = self.convert(self.source)
+        self.assertEqual(after.undescribed_tokens, before.undescribed_tokens)
+
     def test_a_past_failure_is_not_blamed_for_the_cap(self):
         self.configure(vision_hard_cap=2)
         self.gemini.side_effect = [RuntimeError("busy"), Answer("## Flow", 2000, "m")]
         result, _ = self.convert(self.source)
-        self.assertEqual(result.warnings, ["2 diagrams not described: the per-document cap was reached"])
+        self.assertEqual(result.warnings, ["2 diagrams not described: document limit reached; run again to describe the rest"])
 
     def test_the_estimate_follows_what_diagrams_really_cost(self):
         self.gemini.return_value = Answer("## Flow", 20_000, "m")
@@ -125,7 +137,7 @@ class Request(Isolated):
         path = self.save(image_name, fixtures.flowchart())
         with mock.patch("google.genai.Client") as client:
             create = client.return_value.__enter__.return_value.interactions.create
-            create.return_value = mock.Mock(output_text=" ## Flow\n", usage=mock.Mock(total_tokens=1500), model="gemini-x-9")
+            create.return_value = mock.Mock(output_text=" ## Flow\n", usage=mock.Mock(total_tokens=1500), model="gemini-x-9", errors=None)
             answer = ASK_GEMINI(path, "gemini-latest", "key")
         return answer, create.call_args.kwargs
 
@@ -146,3 +158,5 @@ class Request(Isolated):
         error.body = [error.body]
         self.assertEqual(vision.explain(error), "Model 'old' not found.")
         self.assertEqual(vision.explain(RuntimeError("no network")), "no network")
+        error.body = {"error": {"message": None}}
+        self.assertEqual(vision.explain(error), "Error code: 404 - {...}")

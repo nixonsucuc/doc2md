@@ -60,9 +60,9 @@ def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Read
                 logger.warning(f"Apple Vision: {complaint}")
             process.check_returncode()
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            logger.warning(f"Apple Vision failed ({error}); rebuild it with mac/build.sh")
+            logger.warning(f"Apple Vision could not run ({error}). Rebuild it with mac/build.sh.")
             break
-        logger.info(f"  read {start + len(batch)} of {len(paths)}")
+        logger.info(f"  Read {start + len(batch)} of {len(paths)} images")
     return readings
 
 

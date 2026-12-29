@@ -31,16 +31,16 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
     try:
         pdf = fitz.open(path, filetype="pdf")
     except fitz.FileDataError as error:
-        raise UnreadablePdf("not a readable PDF") from error
+        raise UnreadablePdf("it is not a valid PDF. Check that it opens in another app.") from error
     with pdf:
         if pdf.needs_pass:
-            raise UnreadablePdf("the PDF is password-protected")
+            raise UnreadablePdf("it is password-protected. Save an unlocked copy and try again.")
         document = Document(pages=[], title=declared_title(pdf))
         extracted_images: set[int] = set()
         try:
             extracted = extract_markdown(path, len(pdf))
         except Exception as error:
-            document.warnings.append(f"headings and tables were lost because pdf-inspector failed: {error}")
+            document.warnings.append(f"Only plain text was read, without headings or tables: {error}")
             extracted = extract_plain_text(pdf)
         for sheet, (text, ocr_reason) in zip(pdf, extracted):
             page = Page(text=text, links=read_links(sheet), lines=read_lines(sheet), unit=Unit.PAGE)
@@ -52,7 +52,7 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
                 page.figures = embedded_images(pdf, sheet, images, extracted_images)
             if ocr_reason == "suspected_garbled_text":
                 document.warnings.append(
-                    f"page {sheet.number + 1} has a broken font encoding, so it was read by OCR"
+                    f"Read page {sheet.number + 1} as a scan because its embedded text was unreadable"
                 )
             document.pages.append(page)
     return document
@@ -118,7 +118,7 @@ def embedded_images(
         if figure:
             figures.append(figure)
         else:
-            folder.unread.append(f"one on page {sheet.number + 1}")
+            folder.unread.append(f"page {sheet.number + 1}")
     return figures
 
 

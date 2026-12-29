@@ -106,14 +106,15 @@ Twelve synthetic pages, each a ruled 12×4 table of short words and codes, 576 c
 
 ## Choosing a vision model (`vision.py`)
 
-Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round, sent with the prompt doc2md uses (28 December 2026, free tier):
+Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round (28 December 2026, free tier, thinking level `high`):
 
-| Model, thinking level | Arrows found | Wrong | Tokens each | Seconds each |
+| Model | Arrows found | Wrong | Tokens each | Seconds each |
 |---|---|---|---|---|
-| `gemini-flash-lite-latest`, high, 3 rounds | 240 of 243 | 3 | 5,400–8,700 | 9–49 |
-| `gemini-helium`, high, 1 round | HELIUM | 0 | 3,000–4,200 | 8–97 |
+| `gemini-flash-lite-latest`, 3 rounds | 240 of 243 | 3 | 5,400–8,700 | 9–49 |
+| `gemini-helium`, 1 round with an earlier prompt | 81 of 81 | 0 | 3,000–4,200 | 8–97 |
+| `gemini-helium`, 1 round | 43 of 43 | 0 | 3,300–3,500 | 12–44, and two of four gave no answer in four minutes |
 
-At its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
+With the earlier prompt and its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
 
 The default is a name Google moves to each new release, so it does not go out of date. Each description records the model that actually wrote it. `gemini-helium` is the more accurate choice when a wait is fine.
 

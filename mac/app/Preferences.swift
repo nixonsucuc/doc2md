@@ -10,6 +10,19 @@ struct Preferences: Codable, Equatable {
     var visionHardCap: Int
     var visionModel: String
     var visionWarnThreshold: Int
+
+    static let engines = Set(["auto", "vision", "tesseract"])
+    static let warnThresholds = 0...500
+    static let hardCaps = 1...500
+    static let dailyBudgets = 1...100_000_000
+
+    var isValid: Bool {
+        Self.engines.contains(ocrEngine)
+            && Self.warnThresholds.contains(visionWarnThreshold)
+            && Self.hardCaps.contains(visionHardCap)
+            && Self.dailyBudgets.contains(visionDailyBudget)
+            && ![ocrLanguages, outputDir, visionModel].contains { $0.allSatisfy(\.isWhitespace) }
+    }
 }
 
 @MainActor @Observable
@@ -66,7 +79,7 @@ final class PreferenceStore {
         let values = object(at: configFile).reduce(into: defaults) { accepted, entry in
             guard accepted[entry.key] != nil else { return }
             let candidate = accepted.merging([entry.key: entry.value]) { $1 }
-            if decode(candidate) != nil { accepted = candidate }
+            if decode(candidate)?.isValid == true { accepted = candidate }
         }
         return decode(values)!
     }
@@ -110,7 +123,7 @@ final class PreferenceStore {
             try change()
             problem = nil
         } catch {
-            problem = "Could not save: \(error.localizedDescription)"
+            problem = "Could not save settings: \(error.localizedDescription). Check permissions for ~/.config/doc2md."
         }
     }
 }

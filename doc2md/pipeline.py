@@ -96,13 +96,15 @@ def convert(
     settings = settings or Settings.load()
     source = source.resolve()
     if not source.is_file():
-        raise ConversionError(f"{source} is not a file")
+        raise ConversionError(f"Not a file ({source}). Check the path and try again.")
     if source.suffix.lower() not in SUPPORTED:
-        raise ConversionError(f"doc2md does not convert {source.suffix or 'files without an extension'}")
+        raise ConversionError(
+            f"Cannot convert {source.suffix or 'files without an extension'}. Export it as PDF or another supported format."
+        )
 
     destination = destination_for(source, output and output.resolve(), settings)
     if destination.markdown == source:
-        raise ConversionError("the output would overwrite the source")
+        raise ConversionError("Output path matches the source file. Choose a different location with --output.")
     images = ImageFolder(destination.images)
 
     with tempfile.TemporaryDirectory(prefix="doc2md-") as scratch:
@@ -110,7 +112,7 @@ def convert(
         try:
             document = read_document(source, images, scans)
         except Exception as error:
-            raise ConversionError(f"could not read {source.name}: {error}") from error
+            raise ConversionError(f"Could not read {source.name}: {error}") from error
         classify_figures(document)
         read_figures(document, settings)
         discard_decoration(document, images)
@@ -120,7 +122,7 @@ def convert(
             strip_furniture(pages)
         if images.unread:
             names = ", ".join(dict.fromkeys(name or "unnamed" for name in images.unread))
-            document.warnings.append(f"{counted(len(images.unread), 'image')} could not be opened: {names}")
+            document.warnings.append(f"Could not open {counted(len(images.unread), 'image')}: {names}")
         if outcome.undescribed:
             document.warnings.append(
                 f"{counted(outcome.undescribed, 'diagram')} not described: {outcome.explanation}"
@@ -170,7 +172,9 @@ def read_figures(document: Document, settings: Settings) -> None:
     if not readable:
         return
     if not ocr.available(settings.ocr_engine):
-        document.warnings.append(f"no OCR engine is installed; {counted(len(readable), 'image')} not read")
+        document.warnings.append(
+            f"Could not read text in {counted(len(readable), 'image')}: no OCR engine is installed. Run mac/build.sh on macOS or install Tesseract."
+        )
         return
 
     readings = ocr.read_images(
@@ -184,7 +188,7 @@ def read_figures(document: Document, settings: Settings) -> None:
             figure.kind = Kind.DECORATION if was_read and not figure.reading else Kind.TEXT
         failed += not was_read and figure.kind is not Kind.SCAN
     if failed:
-        document.warnings.append(f"OCR failed on {counted(failed, 'image')}")
+        document.warnings.append(f"Could not read text in {counted(failed, 'image')}")
 
     for name, pages in document.files:
         blank = [
@@ -193,7 +197,7 @@ def read_figures(document: Document, settings: Settings) -> None:
         ]
         if blank:
             place = f" of {name}" if name else ""
-            document.warnings.append(f"OCR found no text on page {', '.join(blank)}{place}")
+            document.warnings.append(f"No text found on scanned page {', '.join(blank)}{place}")
 
 
 def find_diagrams(document: Document) -> list[Figure]:

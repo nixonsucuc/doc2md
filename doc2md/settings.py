@@ -50,10 +50,10 @@ class Settings:
         except FileNotFoundError:
             stored = {}
         except (OSError, ValueError) as error:
-            logger.warning(f"Ignoring unreadable {path}: {error}")
+            logger.warning(f"Could not read {path} ({error}); using defaults. Fix or delete the file.")
             stored = {}
         if not isinstance(stored, dict):
-            logger.warning(f"Ignoring {path}: expected a JSON object")
+            logger.warning(f"Ignored {path} because it is not a JSON object; using defaults. Fix or delete the file.")
             stored = {}
 
         known = {f.name for f in fields(cls)} & DEFAULTS.keys()
@@ -63,5 +63,5 @@ class Settings:
             if type(value) is type(DEFAULTS[name]) and ACCEPTS[name](value):
                 accepted[name] = value
             else:
-                logger.warning(f"Ignoring {name}={value!r} in {path}")
+                logger.warning(f"Ignored invalid setting {name}={value!r} in {path}; using the default value.")
         return cls(state=state, **accepted)

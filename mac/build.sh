@@ -10,9 +10,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 fail() { echo "$1" >&2; exit 1; }
 
-command -v swiftc >/dev/null || fail "Install the Command Line Tools first: xcode-select --install"
-[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || fail "The Mac apps need macOS 26. doc2md itself works without them, using Tesseract."
-DOC2MD="$(command -v doc2md)" || fail "Install doc2md first: pip3 install -e ."
+command -v swiftc >/dev/null || fail "Swift compiler not found. Install Apple's Command Line Tools first: xcode-select --install"
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || fail "The Mac app and Apple Vision helper require macOS 26 or newer. Use the command line with Tesseract on older versions."
+DOC2MD="$(command -v doc2md)" || fail "doc2md command not found. Install it first: pip3 install -e ."
 DOC2MD="$(cd "$(dirname "$DOC2MD")" && pwd)/doc2md"
 
 make_icon() {
@@ -31,7 +31,7 @@ build_ocr() {
   mkdir -p "$BIN"
   swiftc -O -parse-as-library -swift-version 5 -target "$TARGET" -o "$WORK/doc2md-ocr" "$HERE/ocr.swift"
   mv "$WORK/doc2md-ocr" "$BIN/doc2md-ocr"
-  echo "installed $BIN/doc2md-ocr"
+  echo "Installed Apple Vision OCR helper: $BIN/doc2md-ocr"
 }
 
 build_app() {
@@ -56,7 +56,7 @@ build_app() {
   mkdir -p "$APPS"
   rm -rf "$APPS/doc2md.app"
   mv "$app" "$APPS/"
-  echo "installed $APPS/doc2md.app"
+  echo "Installed Mac app: $APPS/doc2md.app"
 }
 
 make_icon

@@ -52,7 +52,7 @@ def read_archive(path: Path, images: ImageFolder, scans: ImageFolder) -> Documen
             if entry.is_dir() or name.name.startswith(".") or "__MACOSX" in name.parts:
                 continue
             if name.suffix.lower() not in SUPPORTED:
-                document.warnings.append(f"{entry.filename} was not converted: unknown format")
+                document.warnings.append(f"{entry.filename}: skipped because the format is not supported")
                 continue
             member = Path(scratch, str(index), name.name)
             member.parent.mkdir()
@@ -60,7 +60,7 @@ def read_archive(path: Path, images: ImageFolder, scans: ImageFolder) -> Documen
                 member.write_bytes(archive.read(entry))
                 content = read_document(member, images, scans)
             except Exception as error:
-                document.warnings.append(f"{entry.filename} was not converted: {error}")
+                document.warnings.append(f"{entry.filename}: could not read ({error})")
                 continue
             for page in content.pages:
                 page.file = f"{entry.filename}/{page.file}" if page.file else entry.filename
@@ -80,7 +80,7 @@ def to_markdown(data: bytes, suffix: str) -> str:
 def read_image(path: Path, images: ImageFolder) -> Document:
     figure = images.add(path.read_bytes(), alt=path.stem)
     if figure is None:
-        raise ValueError("not a readable image")
+        raise ValueError("it is not a readable image. Check that it opens in another app.")
     return Document([Page(facsimile=figure)], title=path.stem)
 
 
@@ -107,7 +107,7 @@ def read_email(path: Path, images: ImageFolder) -> Document:
         figure = images.add(part.get_payload(decode=True), alt=name)
         if figure is None:
             images.unread.append(name)
-        elif figure not in page.figures:
+        elif all(figure.path != other.path for other in page.figures):
             page.figures.append(figure)
 
     headers = [f"**{name}:** {message[name]}" for name in ("From", "To", "Cc", "Date") if message[name]]

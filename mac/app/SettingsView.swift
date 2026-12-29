@@ -5,21 +5,25 @@ struct SettingsView: View {
     let catalog: ModelCatalog
 
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings(store: store).frame(height: 170) }
-            Tab("Diagrams", systemImage: "point.3.connected.trianglepath.dotted") {
-                DiagramSettings(store: store, catalog: catalog).frame(height: 400)
+        VStack(spacing: 0) {
+            tabs
+            if let problem = store.problem {
+                Notice(problem, systemImage: "exclamationmark.triangle.fill", tint: .red).padding([.horizontal, .bottom])
             }
-            Tab("Scans", systemImage: "text.viewfinder") { ScanSettings(store: store).frame(height: 400) }
+        }
+        .frame(width: 520)
+        .onAppear { store.refreshUsage() }
+    }
+
+    private var tabs: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") { GeneralSettings(store: store).frame(height: 145) }
+            Tab("Diagrams", systemImage: "point.3.connected.trianglepath.dotted") {
+                DiagramSettings(store: store, catalog: catalog).frame(height: 415)
+            }
+            Tab("Scans", systemImage: "text.viewfinder") { ScanSettings(store: store).frame(height: 330) }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
-        .safeAreaInset(edge: .bottom) {
-            if let problem = store.problem {
-                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red).padding()
-            }
-        }
-        .onAppear { store.refreshUsage() }
     }
 }
 
@@ -31,19 +35,23 @@ struct GeneralSettings: View {
         Form {
             Section {
                 LabeledContent("Save to") {
-                    Text(store.outputFolder.path(percentEncoded: false).replacing(NSHomeDirectory(), with: "~"))
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                HStack {
-                    Spacer()
-                    Button("Show in Finder") { openURL(store.outputFolder) }
-                        .disabled(!FileManager.default.fileExists(atPath: store.outputFolder.path))
-                    Button("Choose…", action: chooseFolder)
+                    HStack {
+                        Text((store.outputFolder.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.middle).help(store.outputFolder.path)
+                        Button("Show in Finder", systemImage: "folder", action: showFolder)
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Show in Finder")
+                        Button("Choose…", action: chooseFolder)
+                    }
                 }
             } footer: {
                 Text("Each document gets its own folder.")
             }
         }
+    }
+
+    private func showFolder() {
+        try? FileManager.default.createDirectory(at: store.outputFolder, withIntermediateDirectories: true)
+        openURL(store.outputFolder)
     }
 
     private func chooseFolder() {
@@ -65,31 +73,33 @@ struct DiagramSettings: View {
             Section {
                 Toggle("Describe diagrams with Gemini", isOn: $store.preferences.visionEnabled)
                 LabeledContent("API key") {
-                    SecureField("API key", text: $store.apiKey, prompt: Text("None"))
+                    SecureField("API key", text: $store.apiKey, prompt: Text("Paste key"))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 240)
                 }
                 Picker("Model", selection: $store.preferences.visionModel) {
                     Text("Latest Flash-Lite (recommended)").tag(PreferenceStore.recommendedModel)
-                    Divider()
+                    if !otherModels.isEmpty { Divider() }
                     ForEach(otherModels, id: \.self) { Text(title(of: $0)).tag($0) }
                 }
             } footer: {
                 HStack {
-                    Text("Only diagrams are sent. Photos and scanned pages never are.")
+                    Text(store.apiKey.isEmpty
+                        ? "Without a key, nothing is sent and diagrams stay as images."
+                        : "Only diagrams go to Google, never photos or scanned pages.")
                     Spacer()
-                    Link("Get a key", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                    Link("Get an API key", destination: URL(string: "https://aistudio.google.com/apikey")!)
                 }
             }
             Section {
-                NumberRow("Ask first above", unit: "diagrams", value: $store.preferences.visionWarnThreshold, range: 0...500, step: 5)
-                NumberRow("Limit per document", unit: "diagrams", value: $store.preferences.visionHardCap, range: 1...500, step: 5)
-                NumberRow("Limit per day", unit: "tokens", value: $store.preferences.visionDailyBudget, range: 10_000...100_000_000, step: 10_000)
+                NumberRow("Ask first above", unit: "diagrams", value: $store.preferences.visionWarnThreshold, range: Preferences.warnThresholds, step: 1)
+                NumberRow("Document limit", unit: "diagrams", value: $store.preferences.visionHardCap, range: Preferences.hardCaps, step: 1)
+                NumberRow("Daily limit", unit: "tokens", value: $store.preferences.visionDailyBudget, range: Preferences.dailyBudgets, step: 10_000)
                 ProgressView(value: min(share, 1)) {
                     Text("Used today")
                 } currentValueLabel: {
-                    Text("\(store.tokensToday.formatted()) tokens, \(share.formatted(.percent.precision(.fractionLength(0))))")
+                    Text("\(store.tokensToday.formatted()) tokens (\(share.formatted(.percent.precision(.fractionLength(0)))) of daily limit)")
                 }
             }
             .disabled(!store.preferences.visionEnabled)
@@ -139,8 +149,10 @@ struct NumberRow: View {
                     .monospacedDigit()
                     .frame(width: 100)
                 Stepper(title, value: $value, in: range, step: step).labelsHidden()
-                Text(unit).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                Text(unit).foregroundStyle(.secondary).frame(width: 64, alignment: .leading).accessibilityHidden(true)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(title), \(unit)")
         }
     }
 }
@@ -156,18 +168,21 @@ struct ScanSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Read with", selection: $store.preferences.ocrEngine) {
+                Picker("Read scans with", selection: $store.preferences.ocrEngine) {
                     Text("Best available").tag("auto")
                     Text("Apple Vision").tag("vision")
                     Text("Tesseract").tag("tesseract")
                 }
             } footer: {
-                Text("Apple Vision also rebuilds tables. Tesseract is the fallback.")
+                Text("Apple Vision reads text and tables. Tesseract reads text only.")
             }
             Section("Languages") {
-                ForEach(languages, id: \.code) { language in
-                    Toggle(language.name, isOn: selection(of: language.code))
-                        .disabled(selected == [language.code])
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 10) {
+                    ForEach(languages, id: \.code) { language in
+                        Toggle(language.name, isOn: selection(of: language.code))
+                            .toggleStyle(.checkbox)
+                            .disabled(selected == [language.code])
+                    }
                 }
             }
         }
