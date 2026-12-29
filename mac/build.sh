@@ -119,7 +119,8 @@ exec "$here/python/bin/python3" -I -B -m doc2md "$@"'
   mkdir "$WORK/disk"
   mv "$APP" "$WORK/disk/"
   ln -s /Applications "$WORK/disk/Applications"
-  hdiutil create -quiet -srcfolder "$WORK/disk" -volname doc2md -format ULMO -ov "$out/doc2md-$VERSION.dmg"
+  hdiutil create -quiet -srcfolder "$WORK/disk" -volname doc2md -format UDRO "$WORK/padded.dmg"
+  hdiutil convert -quiet "$WORK/padded.dmg" -format ULMO -ov -o "$out/doc2md-$VERSION.dmg"
   echo "Packaged $(du -h "$out/doc2md-$VERSION.dmg" | cut -f1 | tr -d ' ') download: dist/doc2md-$VERSION.dmg"
 }
 
