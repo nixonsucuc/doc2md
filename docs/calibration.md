@@ -104,6 +104,17 @@ Twelve synthetic pages, each a ruled 12×4 table of short words and codes, 576 c
 | Text recogniser for characters, document recogniser for the grid, Cyrillic lookalikes folded | 575 |
 | Tesseract | 233, with no table structure |
 
-## Vision cost
+## Choosing a vision model (`vision.py`)
 
-`gemini-3.6-flash` costs about 2,680 tokens an image: 1,155 in, 1,248 thinking, 277 out. Image size does not change it (827, 1,240 and 1,653 px cost the same), so the limits count images.
+Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round, sent with the prompt doc2md uses (28 December 2026, free tier):
+
+| Model, thinking level | Arrows found | Wrong | Tokens each | Seconds each |
+|---|---|---|---|---|
+| `gemini-flash-lite-latest`, high, 3 rounds | 240 of 243 | 3 | 5,400–8,700 | 9–49 |
+| `gemini-helium`, high, 1 round | HELIUM | 0 | 3,000–4,200 | 8–97 |
+
+At its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
+
+The default is a name Google moves to each new release, so it does not go out of date. Each description records the model that actually wrote it. `gemini-helium` is the more accurate choice when a wait is fine.
+
+Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more. The estimate shown before sending starts at 4,500 and then follows what your diagrams cost.

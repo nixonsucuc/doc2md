@@ -5,7 +5,6 @@
   "vision_daily_budget": 250000,
   "vision_enabled": true,
   "vision_hard_cap": 50,
-  "vision_model": "gemini-3.6-flash",
-  "vision_tokens_per_image": 2680,
+  "vision_model": "gemini-flash-lite-latest",
   "vision_warn_threshold": 20
 }

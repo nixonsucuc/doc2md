@@ -159,6 +159,17 @@ def chapters_pdf(path: Path) -> Path:
     return path
 
 
+def rotated_pdf(path: Path, angle: int) -> Path:
+    pdf = fitz.open()
+    for _ in range(3):
+        page = pdf.new_page(width=600, height=800)
+        page.set_rotation(angle)
+        for top, text in ((40, "ANNUAL REVIEW"), (200, "Opening line of the page"), (230, "Another line of text")):
+            page.insert_text(fitz.Point(36, top) * page.derotation_matrix, text, rotate=angle)
+    pdf.save(path)
+    return path
+
+
 def data_uri(image: Image.Image) -> str:
     return f"data:image/png;base64,{base64.b64encode(png(image)).decode()}"
 

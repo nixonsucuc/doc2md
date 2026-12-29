@@ -89,6 +89,10 @@ class TextPages(unittest.TestCase):
             page.text = "# Overview\n\nBody"
         self.assertEqual(strip(pages)[0], ("", "# Overview\n\nBody"))
 
+    def test_a_footer_does_not_cost_a_heading_with_the_same_words(self):
+        pages = [typed(("Overview", 0.8, 0.03), ("Body", 0.7), ("Body", 0.6), ("Overview", 0.04)) for _ in range(3)]
+        self.assertEqual(strip(pages)[0][1], "Overview\n\nBody\n\nBody")
+
     def test_an_underlined_header_goes(self):
         pages = [typed(("Form 9", 0.96), ("Body", 0.7)) for _ in range(3)]
         for page in pages:

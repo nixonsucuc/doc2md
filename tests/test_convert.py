@@ -1,4 +1,5 @@
 import json
+import re
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -79,6 +80,12 @@ class Pdf(Isolated):
         self.assertIn("(https://example.com/pricing)", markdown)
         self.assertIn("(https://example.com)", markdown)
 
+    def test_running_heads_go_from_rotated_pages(self):
+        for angle in (90, 270):
+            _, markdown = self.convert(fixtures.rotated_pdf(self.tmp / f"turned{angle}.pdf", angle))
+            self.assertNotIn("ANNUAL REVIEW", markdown)
+            self.assertEqual(markdown.count("Opening line"), 3)
+
     def test_link_annotations_become_links(self):
         _, markdown = self.convert(fixtures.linked_pdf(self.tmp / "links.pdf"))
         self.assertIn("[Schedule a consultation today](https://example.com/book)", markdown)
@@ -98,7 +105,7 @@ class DrawnDiagram(Isolated):
 
     def test_the_description_replaces_the_scrambled_text_and_keeps_links(self):
         _, markdown = self.convert(self.source)
-        self.assertIn("<!-- diagram described by gemini-3.6-flash -->\n\n## Flow", markdown)
+        self.assertIn("<!-- diagram described by gemini-test -->\n\n## Flow", markdown)
         self.assertIn("https://example.com/mission", markdown)
         self.assertNotIn("Theatre", markdown)
 
@@ -188,6 +195,30 @@ class OtherFormats(Isolated):
             self.assertIn(part, markdown)
         self.assertEqual(markdown.count("](images/"), 1)
         self.assertLess(markdown.index("> TOTAL 777"), markdown.index("Regards"))
+
+    def test_a_zipped_email_keeps_its_subject(self):
+        self.ocr_returns(column("TOTAL 777"))
+        fixtures.email(self.tmp / "message.eml", fixtures.text_image("TOTAL 777"))
+        with zipfile.ZipFile(self.tmp / "mail.zip", "w") as archive:
+            archive.write(self.tmp / "message.eml", "message.eml")
+        self.assertIn("# message.eml\n\n# Quarterly numbers", self.convert(self.tmp / "mail.zip")[1])
+
+    def test_a_broken_inline_picture_is_counted_once(self):
+        source = self.tmp / "message.eml"
+        fixtures.email(source, fixtures.text_image("TOTAL"))
+        content = source.read_bytes()
+        source.write_bytes(re.sub(rb"iVBOR[A-Za-z0-9+/=\n]+", b"AAAA\n", content))
+        self.assertEqual(self.convert(source)[0].warnings, ["1 image could not be opened: cid:chart"])
+
+    def test_a_picture_kept_in_one_file_survives_being_decoration_in_another(self):
+        self.ocr_returns([])
+        fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box"))
+        self.save("banner.png", fixtures.text_image("box"))
+        with zipfile.ZipFile(self.tmp / "both.zip", "w") as archive:
+            archive.write(self.tmp / "banner.png", "banner.png")
+            archive.write(self.tmp / "notes.docx", "notes.docx")
+        result, _ = self.convert(self.tmp / "both.zip")
+        self.assertEqual(len(list((Path(result.markdown).parent / "images").iterdir())), 1)
 
     def test_a_screenshot_reads_as_a_page(self):
         self.ocr_returns(column("first line", "second line"))

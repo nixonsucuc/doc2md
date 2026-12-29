@@ -125,7 +125,7 @@ def convert(
             document.warnings.append(
                 f"{counted(outcome.undescribed, 'diagram')} not described: {outcome.explanation}"
             )
-        markdown = assemble(document, settings.vision_model)
+        markdown = assemble(document)
 
     result = Result(
         source=str(source),
@@ -137,7 +137,7 @@ def convert(
         diagrams_reused=outcome.reused,
         diagrams_undescribed=outcome.undescribed,
         undescribed_reason=outcome.reason.value if outcome.reason else None,
-        undescribed_tokens=outcome.undescribed * settings.vision_tokens_per_image,
+        undescribed_tokens=outcome.undescribed_tokens,
         tokens=outcome.tokens,
         daily_budget=settings.vision_daily_budget,
         seconds=round(time.monotonic() - started, 1),
@@ -204,8 +204,9 @@ def find_diagrams(document: Document) -> list[Figure]:
 
 
 def discard_decoration(document: Document, images: ImageFolder) -> None:
+    kept = {figure.path for figure in document.figures if figure.kind is not Kind.DECORATION}
     for figure in document.figures:
-        if figure.kind is Kind.DECORATION:
+        if figure.kind is Kind.DECORATION and figure.path not in kept:
             figure.path.unlink(missing_ok=True)
     if images.path.is_dir() and not any(images.path.iterdir()):
         images.path.rmdir()

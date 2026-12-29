@@ -9,7 +9,6 @@ struct Preferences: Codable, Equatable {
     var visionEnabled: Bool
     var visionHardCap: Int
     var visionModel: String
-    var visionTokensPerImage: Int
     var visionWarnThreshold: Int
 }
 
@@ -52,24 +51,34 @@ final class PreferenceStore {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    private static func loadPreferences() -> Preferences {
-        let defaults = object(at: Bundle.main.url(forResource: "defaults", withExtension: "json")!)
-        let stored = object(at: configFile).filter { defaults.keys.contains($0.key) }
+    private static let defaults = object(at: Bundle.main.url(forResource: "defaults", withExtension: "json")!)
+
+    static let recommendedModel = defaults["vision_model"] as! String
+
+    private static func decode(_ values: [String: Any]) -> Preferences? {
+        guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        func decode(_ values: [String: Any]) -> Preferences? {
-            guard let data = try? JSONSerialization.data(withJSONObject: values) else { return nil }
-            return try? decoder.decode(Preferences.self, from: data)
+        return try? decoder.decode(Preferences.self, from: data)
+    }
+
+    private static func loadPreferences() -> Preferences {
+        let values = object(at: configFile).reduce(into: defaults) { accepted, entry in
+            guard accepted[entry.key] != nil else { return }
+            let candidate = accepted.merging([entry.key: entry.value]) { $1 }
+            if decode(candidate) != nil { accepted = candidate }
         }
-        return decode(defaults.merging(stored) { $1 }) ?? decode(defaults)!
+        return decode(values)!
     }
 
     private func savePreferences() {
         write {
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            try encoder.encode(preferences).write(to: Self.configFile, options: .atomic)
+            let values = try JSONSerialization.jsonObject(with: encoder.encode(preferences)) as! [String: NSObject]
+            let changed = values.filter { $1 != Self.defaults[$0] as? NSObject }
+            try JSONSerialization.data(withJSONObject: changed, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                .write(to: Self.configFile, options: .atomic)
         }
     }
 

@@ -90,27 +90,33 @@ def read_email(path: Path, images: ImageFolder) -> Document:
     by_content_id = {
         f"cid:{part['Content-ID'].strip('<> ')}": part for part in pictures if part["Content-ID"]
     }
+    placed: list[EmailMessage] = []
 
     def resolve(reference: str) -> bytes | None:
         part = by_content_id.get(reference)
-        return part.get_payload(decode=True) if part else None
+        if part is None:
+            return None
+        placed.append(part)
+        return part.get_payload(decode=True)
 
     page = adopt_images(email_body(message), images, resolve)
-    placed = {figure.path for figure in page.figures}
     for part in pictures:
+        if part in placed:
+            continue
         name = part.get_filename() or "inline image"
         figure = images.add(part.get_payload(decode=True), alt=name)
         if figure is None:
             images.unread.append(name)
-        elif figure.path not in placed:
+        elif figure not in page.figures:
             page.figures.append(figure)
 
     headers = [f"**{name}:** {message[name]}" for name in ("From", "To", "Cc", "Date") if message[name]]
     attachments = [part.get_filename() for part in message.iter_attachments() if part.get_filename()]
     if attachments:
         headers.append(f"**Attachments:** {', '.join(attachments)}")
-    page.text = "\n\n".join(filter(None, ["  \n".join(headers), page.text]))
-    return Document([page], title=message["Subject"] or path.stem)
+    subject = f"# {message['Subject']}" if message["Subject"] else ""
+    page.text = "\n\n".join(filter(None, [subject, "  \n".join(headers), page.text]))
+    return Document([page], title=path.stem)
 
 
 def email_body(message: EmailMessage) -> str:

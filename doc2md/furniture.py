@@ -84,14 +84,17 @@ def words_in(*texts: str) -> Counter[str]:
 
 def without_edges(page: Page, furniture: list[Line]) -> str:
     body = [line.text for line in page.lines if line not in furniture]
-    removable = words_in(*(line.text for line in furniture)) & (words_in(page.text) - words_in(*body))
+    surplus = words_in(page.text) - words_in(*body)
     lines = page.text.strip().splitlines()
-    for edge in (0, -1):
+    for edge, half in ((0, [line for line in furniture if line.bottom >= 0.5]),
+                       (-1, [line for line in furniture if line.bottom < 0.5])):
+        removable = words_in(*(line.text for line in half)) & surplus
         while lines:
             words = words_in(lines[edge])
             if lines[edge].strip() and not (words and words <= removable):
                 break
             removable -= words
+            surplus -= words
             lines.pop(edge)
     return "\n".join(lines)
 

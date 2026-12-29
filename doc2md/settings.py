@@ -17,7 +17,6 @@ ACCEPTS = {
     "vision_enabled": lambda v: True,
     "vision_hard_cap": lambda v: 1 <= v <= 500,
     "vision_model": lambda v: bool(v.strip()),
-    "vision_tokens_per_image": lambda v: v > 0,
     "vision_warn_threshold": lambda v: 0 <= v <= 500,
 }
 
@@ -35,7 +34,6 @@ class Settings:
     vision_enabled: bool = DEFAULTS["vision_enabled"]
     vision_hard_cap: int = DEFAULTS["vision_hard_cap"]
     vision_model: str = DEFAULTS["vision_model"]
-    vision_tokens_per_image: int = DEFAULTS["vision_tokens_per_image"]
     vision_warn_threshold: int = DEFAULTS["vision_warn_threshold"]
     state: Path = field(default_factory=state_dir)
 

@@ -2,17 +2,23 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var store: PreferenceStore
+    let catalog: ModelCatalog
 
     var body: some View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings(store: store).frame(height: 170) }
             Tab("Diagrams", systemImage: "point.3.connected.trianglepath.dotted") {
-                DiagramSettings(store: store).frame(height: 400)
+                DiagramSettings(store: store, catalog: catalog).frame(height: 400)
             }
             Tab("Scans", systemImage: "text.viewfinder") { ScanSettings(store: store).frame(height: 400) }
         }
         .formStyle(.grouped)
         .frame(width: 520)
+        .safeAreaInset(edge: .bottom) {
+            if let problem = store.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red).padding()
+            }
+        }
         .onAppear { store.refreshUsage() }
     }
 }
@@ -37,9 +43,6 @@ struct GeneralSettings: View {
             } footer: {
                 Text("Each document gets its own folder.")
             }
-            if let problem = store.problem {
-                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-            }
         }
     }
 
@@ -55,6 +58,7 @@ struct GeneralSettings: View {
 
 struct DiagramSettings: View {
     @Bindable var store: PreferenceStore
+    let catalog: ModelCatalog
 
     var body: some View {
         Form {
@@ -66,7 +70,11 @@ struct DiagramSettings: View {
                         .multilineTextAlignment(.trailing)
                         .frame(width: 240)
                 }
-                TextField("Model", text: $store.preferences.visionModel)
+                Picker("Model", selection: $store.preferences.visionModel) {
+                    Text("Latest Flash-Lite (recommended)").tag(PreferenceStore.recommendedModel)
+                    Divider()
+                    ForEach(otherModels, id: \.self) { Text(title(of: $0)).tag($0) }
+                }
             } footer: {
                 HStack {
                     Text("Only diagrams are sent. Photos and scanned pages never are.")
@@ -86,6 +94,17 @@ struct DiagramSettings: View {
             }
             .disabled(!store.preferences.visionEnabled)
         }
+        .task(id: store.apiKey) { await catalog.refresh(apiKey: store.apiKey) }
+    }
+
+    private var otherModels: [String] {
+        let listed = catalog.models.map(\.id).filter { $0 != PreferenceStore.recommendedModel }
+        let current = store.preferences.visionModel
+        return listed.contains(current) || current == PreferenceStore.recommendedModel ? listed : [current] + listed
+    }
+
+    private func title(of model: String) -> String {
+        catalog.models.first { $0.id == model }?.title ?? model
     }
 
     private var share: Double {

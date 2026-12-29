@@ -16,7 +16,7 @@ struct Doc2mdApp: App {
         }
 
         Settings {
-            SettingsView(store: delegate.preferences)
+            SettingsView(store: delegate.preferences, catalog: delegate.catalog)
         }
     }
 }
@@ -24,6 +24,7 @@ struct Doc2mdApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let preferences = PreferenceStore()
+    let catalog = ModelCatalog()
     lazy var conversions = Conversions(preferences: preferences)
 
     func application(_ application: NSApplication, open urls: [URL]) { conversions.add(urls) }

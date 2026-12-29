@@ -9,7 +9,6 @@ LEADING_HEADING = re.compile(r"\s*#{1,2}\s")
 
 @dataclass(frozen=True)
 class Transcriber:
-    vision_model: str
     known: set[str]
 
     def typed(self, page: Page) -> str:
@@ -18,17 +17,12 @@ class Transcriber:
     def read(self, figure: Figure) -> str:
         return rejoin_wrapped_words(reflow(figure.reading), self.known)
 
-    def described(self, figure: Figure) -> str:
-        if not figure.description:
-            return ""
-        return f"<!-- diagram described by {self.vision_model} -->\n\n{figure.description}"
 
-
-def assemble(document: Document, vision_model: str) -> str:
+def assemble(document: Document) -> str:
     known = vocabulary([
         *(page.text for page in document.pages), *(reflow(figure.reading) for figure in document.figures)
     ])
-    transcriber = Transcriber(vision_model, known)
+    transcriber = Transcriber(known)
     sections = []
     for name, pages in document.files:
         bodies = [render_page(page, transcriber) for page in pages]
@@ -59,7 +53,7 @@ def anchor(number: int, page: Page) -> str:
 def render_page(page: Page, transcriber: Transcriber) -> str:
     body = transcriber.typed(page)
     if page.facsimile:
-        content = transcriber.described(page.facsimile) or transcriber.read(page.facsimile)
+        content = page.facsimile.description or transcriber.read(page.facsimile)
         body = join(embed(page.facsimile), content or body)
     for figure in page.figures:
         body = place(body, figure, transcriber)
@@ -75,7 +69,7 @@ def place(body: str, figure: Figure, transcriber: Transcriber) -> str:
     if figure.kind is Kind.DECORATION:
         return reference.sub("", body)
 
-    detail = transcriber.described(figure) or quoted(transcriber.read(figure))
+    detail = figure.description or quoted(transcriber.read(figure))
     match = reference.search(body)
     if match is None:
         return join(body, embed(figure), detail)
@@ -95,7 +89,7 @@ def attach_links(body: str, links: list[Link]) -> str:
     unplaced = []
     for link in links:
         markdown = f"[{link.anchor}]({link.url})" if link.anchor else f"<{link.url}>"
-        if re.search(rf"{re.escape(link.url)}(?!\.?[\w/?#&=%-])", body):
+        if re.search(rf"{re.escape(link.url)}(?![.:]?[\w/?#&=%+~@-])", body):
             continue
         if link.anchor and body.count(link.anchor) == 1:
             body = body.replace(link.anchor, markdown)
