@@ -165,8 +165,8 @@ enum Engine {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let outcome = try? decoder.decode(Outcome.self, from: data) { return outcome }
         if let failure = try? decoder.decode(Failure.self, from: data) { throw failure }
-        let commandNotFound: Int32 = 127
-        if process.terminationStatus == commandNotFound { throw missingPart }
+        let shellCouldNotRunCommand: ClosedRange<Int32> = 126...127
+        if shellCouldNotRunCommand.contains(process.terminationStatus) { throw missingPart }
         throw Failure(error: "Conversion stopped unexpectedly. Check that the file opens in another app, then try again.")
     }
 }
