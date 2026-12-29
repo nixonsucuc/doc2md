@@ -17,6 +17,13 @@ DEEPEST_HEADING = 6
 HIDDEN_MIN_WHITENESS = 0.95
 HIDDEN_MAX_CONTRAST = 8
 INVISIBLE = 3
+CONTRAST_MAX_LONG_SIDE = 2600
+BEFORE_ANY_BOX = -1
+REDACTION_INSET = 0.3
+SIDEWAYS_MIN_SHARE = 0.8
+SIDEWAYS = {(0, -1): 90, (0, 1): 270}
+PICTURE_MIN_SIDE = 18.0
+BACKGROUND_MIN_COVER = 0.9
 
 
 class Role(Enum):
@@ -41,6 +48,19 @@ class Region:
     lines: tuple[Line, ...] = ()
 
 
+def set_upright(sheet: pymupdf.Page) -> None:
+    crop, top = sheet.cropbox, sheet.mediabox.y1
+    sheet.set_mediabox(pymupdf.Rect(crop.x0, top - crop.y1, crop.x1, top - crop.y0))
+    sheet.remove_rotation()
+    turned = Counter()
+    for span in sheet.get_texttrace():
+        turned[tuple(map(round, span["dir"]))] += len(span["chars"])
+    way, letters = turned.most_common(1)[0] if turned else ((1, 0), 0)
+    if way in SIDEWAYS and letters >= SIDEWAYS_MIN_SHARE * turned.total():
+        sheet.set_rotation(SIDEWAYS[way])
+        sheet.remove_rotation()
+
+
 def read(pdf: pymupdf.Document) -> list[list[Region]]:
     parsed = parse_document(pdf, use_ocr=False, invisible_text="IGNORE")
     levels = heading_levels([box.max_fontsize for page in parsed.pages for box in page.boxes if box.max_fontsize])
@@ -59,7 +79,7 @@ def read_page(sheet: pymupdf.Page, layout: PageLayout, heading_levels: dict[int,
     levels = create_list_item_levels(layout.boxes) | {
         index: heading_levels[box.max_fontsize] for index, box in enumerate(layout.boxes) if box.max_fontsize
     }
-    owned, strays = share_out(lines, layout.boxes)
+    owned, strays, sideways = share_out(lines, layout.boxes)
     regions = []
     for index, box in enumerate(layout.boxes):
         area = pymupdf.Rect(box.x0, box.y0, box.x1, box.y1) & sheet.rect
@@ -68,20 +88,37 @@ def read_page(sheet: pymupdf.Page, layout: PageLayout, heading_levels: dict[int,
         found = on_one_line(owned[index])
         role = role_of(box, area, sheet.rect, max((base(line).size for line in found), default=0.0) >= body_size * HEADING_HEIGHT)
         regions.append(Region(role, area, write(box, found, levels.get(index, 1)), tuple(on_page(line, sheet.rect) for line in owned[index])))
-        regions += [Region(Role.BODY, line.area, line.text) for line in strays.pop(index, []) if line.is_level]
-    regions += [Region(Role.FOOTER, line.area, line.text) for lines in strays.values() for line in lines]
-    return regions
+        regions += [Region(Role.BODY, line.area, line.text) for line in strays.pop(index, [])]
+    opening = [Region(Role.BODY, line.area, line.text) for lines in strays.values() for line in lines]
+    return [*opening, *regions, *(Region(Role.BODY, line.area, line.text) for line in sideways)]
 
 
-def share_out(lines: list[TypedLine], boxes: list[LayoutBox]) -> tuple[list[list[TypedLine]], dict[int, list[TypedLine]]]:
+def loose_pictures(sheet: pymupdf.Page, layout: list[Region]) -> list[Region]:
+    taken = [region.area for region in layout if region.role is Role.PICTURE]
+    placed = [pymupdf.Rect(image["bbox"]) & sheet.rect for image in sheet.get_image_info()]
+    return [
+        Region(Role.PICTURE, area, "") for area in placed
+        if not area.is_empty and min(area.width, area.height) >= PICTURE_MIN_SIDE
+        and not is_background(sheet, area) and not any(centre(area) in other for other in taken)
+    ]
+
+
+def is_background(sheet: pymupdf.Page, area: pymupdf.Rect) -> bool:
+    return abs(area) >= BACKGROUND_MIN_COVER * abs(sheet.rect)
+
+
+def share_out(
+    lines: list[TypedLine], boxes: list[LayoutBox],
+) -> tuple[list[list[TypedLine]], dict[int, list[TypedLine]], list[TypedLine]]:
     owned: list[list[TypedLine]] = [[] for _ in boxes]
     strays: dict[int, list[TypedLine]] = {}
-    latest = -1
+    sideways: list[TypedLine] = []
+    latest = BEFORE_ANY_BOX
     for line in lines:
         owners = [owner_of(word, boxes) for word in line.words]
         known = [owner for owner in owners if owner is not None]
         if not known:
-            strays.setdefault(latest if line.is_level else -1, []).append(line)
+            (strays.setdefault(latest, []) if line.is_level else sideways).append(line)
             continue
         shares: dict[int, list[Word]] = {}
         latest = known[0]
@@ -90,7 +127,7 @@ def share_out(lines: list[TypedLine], boxes: list[LayoutBox]) -> tuple[list[list
             shares.setdefault(latest, []).append(word)
         for owner, words in shares.items():
             owned[owner].append(TypedLine(tuple(words), line.is_level))
-    return owned, strays
+    return owned, strays, sideways
 
 
 def owner_of(word: Word, boxes: list[LayoutBox]) -> int | None:
@@ -141,13 +178,21 @@ def erase_unseen_text(sheet: pymupdf.Page) -> str:
     transparent = [text for _, span, text in spans if text and (span["type"] == INVISIBLE or not span["opacity"])]
     whitened = [(area, text) for area, span, text in spans if text and not area.is_empty and is_white(span)]
     if whitened:
-        picture = sheet.get_pixmap(colorspace=pymupdf.csGRAY)
-        whitened = [(area, text) for area, text in whitened if contrast(picture, area) <= HIDDEN_MAX_CONTRAST]
+        shrink = min(1, CONTRAST_MAX_LONG_SIDE / max(sheet.rect.width, sheet.rect.height))
+        picture = sheet.get_pixmap(matrix=pymupdf.Matrix(shrink, shrink), colorspace=pymupdf.csGRAY)
+        whitened = [(area, text) for area, text in whitened if contrast(picture, area * picture_scale(picture, sheet)) <= HIDDEN_MAX_CONTRAST]
+    if whitened:
+        for mark in list(sheet.annots(types=[pymupdf.PDF_ANNOT_REDACT])):
+            sheet.delete_annot(mark)
         for area, _ in whitened:
-            sheet.add_redact_annot(area, cross_out=False)
-        if whitened:
-            sheet.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+            inset = REDACTION_INSET * min(area.width, area.height)
+            sheet.add_redact_annot(area + (inset, inset, -inset, -inset), cross_out=False)
+        sheet.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
     return "\n".join([*transparent, *(text for _, text in whitened)])
+
+
+def picture_scale(picture: pymupdf.Pixmap, sheet: pymupdf.Page) -> pymupdf.Matrix:
+    return pymupdf.Matrix(picture.width / sheet.rect.width, picture.height / sheet.rect.height)
 
 
 def spelled(span: dict) -> str:
@@ -155,7 +200,7 @@ def spelled(span: dict) -> str:
 
 
 def is_white(span: dict) -> bool:
-    return span["type"] != INVISIBLE and len(span["color"]) != 4 and min(span["color"]) >= HIDDEN_MIN_WHITENESS
+    return span["type"] != INVISIBLE and min(span["color"]) >= HIDDEN_MIN_WHITENESS
 
 
 def contrast(picture: pymupdf.Pixmap, area: pymupdf.Rect) -> int:

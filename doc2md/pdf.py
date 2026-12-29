@@ -23,12 +23,12 @@ DIAGRAM_MIN_LINES = 8
 DIAGRAM_MAX_LINE_LENGTH = 20.0
 DIAGRAM_MAX_IMAGES = 2
 
-SCAN_MIN_COVER = 0.5
+ORIGINAL_MIN_COVER = 0.9
 GARBLED_MIN_SHARE = 0.1
 UNKNOWN_CHARACTER = "\N{REPLACEMENT CHARACTER}"
 
 MARKED_TEXT = {"Highlight": "Highlighted", "Underline": "Underlined", "Squiggly": "Underlined", "StrikeOut": "Crossed out"}
-WRITTEN_NOTES = {"Text", "FreeText"}
+STICKY_NOTE = "Text"
 DEFAULT_TITLES = {"untitled", "document", "microsoft word document", "pdf document"}
 FILENAME_TITLE = re.compile(r".*\.(pdf|docx?|indd|ai|qxd)|[\d\s.\-_]+", re.IGNORECASE)
 
@@ -42,17 +42,23 @@ class Findings:
     garbled: list[int] = field(default_factory=list)
     hidden: list[int] = field(default_factory=list)
     doubtful: list[int] = field(default_factory=list)
+    unchecked: list[int] = field(default_factory=list)
+    backgrounds: list[int] = field(default_factory=list)
 
     def warnings(self) -> Iterator[str]:
         if self.garbled:
             yield f"Read {numbered('page', self.garbled)} as a scan because the embedded text was unreadable"
         if self.hidden:
             yield f"Left out text that cannot be seen on {numbered('page', self.hidden)}"
+        if self.backgrounds:
+            yield f"Left out the picture behind the text on {numbered('page', self.backgrounds)}"
         if self.doubtful:
             yield (
                 f"Two readings of {numbered('page', self.doubtful)} disagree. "
                 "Check figures from there against the original"
             )
+        if self.unchecked:
+            yield f"Figures on {numbered('page', self.unchecked)} were read only once, because the second reading failed"
 
 
 def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool = False) -> Document:
@@ -63,20 +69,25 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool 
     with pdf:
         if pdf.needs_pass:
             raise UnreadablePdf("it is password-protected. Save an unlocked copy and try again.")
+        if not len(pdf):
+            raise UnreadablePdf("it has no pages.")
         document = Document(pages=[], title=declared_title(pdf))
-        margins = [(read_links(sheet), read_notes(sheet)) for sheet in pdf]
+        for sheet in pdf:
+            regions.set_upright(sheet)
+        links, notes = [read_links(sheet) for sheet in pdf], [read_notes(sheet) for sheet in pdf]
+        entered = [read_entries(sheet) for sheet in pdf]
         unseen = [regions.erase_unseen_text(sheet) for sheet in pdf]
-        findings = Findings()
         try:
             layouts = regions.read(pdf)
         except Exception as error:
             document.warnings.append(f"Only plain text was read, without headings or tables: {error}")
             layouts = [[Region(Role.BODY, sheet.rect, sheet.get_text())] for sheet in pdf]
-        seen: set[bytes] = set()
+        findings, seen = Findings(), set()
         with SecondReader(path) as second_reader:
-            for sheet, layout, (links, notes) in zip(pdf, layouts, margins):
-                number = sheet.number + 1
-                page = Page(links=links, reader_notes=notes, unit=Unit.PAGE)
+            for index, (sheet, layout) in enumerate(zip(pdf, layouts)):
+                number = index + 1
+                layout += regions.loose_pictures(sheet, layout)
+                page = Page(links=links[index], reader_notes=notes[index], unit=Unit.PAGE)
                 document.pages.append(page)
                 garbled = is_garbled(layout)
                 if garbled and not as_scan:
@@ -84,12 +95,17 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder, as_scan: bool 
                 if as_scan or garbled or is_scanned(sheet, layout):
                     page.facsimile = render(sheet, sheet.rect, scans, Kind.SCAN)
                     continue
-                if unseen[sheet.number]:
+                if unseen[index]:
                     findings.hidden.append(number)
+                if any(regions.is_background(sheet, pymupdf.Rect(image["bbox"])) for image in sheet.get_image_info()):
+                    findings.backgrounds.append(number)
                 if is_drawn_as_diagram(sheet, layout):
                     page.facsimile = render(sheet, sheet.rect, images, Kind.DIAGRAM)
                 compose(page, sheet, layout, images, seen)
-                if second_reader.disputed(sheet.number, layout, unseen[sheet.number]):
+                verdict = second_reader.disputed(index, layout, f"{unseen[index]}\n{entered[index]}")
+                if verdict is None:
+                    findings.unchecked.append(number)
+                elif verdict:
                     findings.doubtful.append(number)
         document.warnings += findings.warnings()
     return document
@@ -120,12 +136,9 @@ def is_garbled(layout: list[Region]) -> bool:
 
 
 def is_scanned(sheet: pymupdf.Page, layout: list[Region]) -> bool:
-    if any(region.role in (Role.BODY, Role.TABLE) and region.text for region in layout):
+    if any(region.text for region in layout):
         return False
-    pictured = sum(abs(pymupdf.Rect(image["bbox"]) & sheet.rect) for image in sheet.get_image_info())
-    if pictured:
-        return pictured / abs(sheet.rect) >= SCAN_MIN_COVER
-    return not any(region.text for region in layout) and bool(sheet.get_cdrawings())
+    return bool(sheet.get_image_info() or sheet.get_cdrawings())
 
 
 def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
@@ -139,16 +152,26 @@ def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
 
 
 def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[bytes]) -> Figure | None:
-    holds_images = any(region.area.intersects(image["bbox"]) for image in sheet.get_image_info())
-    data = picture(sheet, region.area, "jpeg" if holds_images else "png")
+    placed = [image for image in sheet.get_image_info(xrefs=True) if region.area.intersects(image["bbox"])]
+    data = original(sheet, region, placed) or picture(sheet, region.area, "jpeg" if placed else "png")
     fingerprint = hashlib.sha256(data).digest()
-    if fingerprint in seen:
+    if fingerprint in seen and not region.lines:
         return None
     seen.add(fingerprint)
     figure = folder.add(data, f"page{sheet.number + 1}")
     figure.reading = list(region.lines)
-    figure.is_read = bool(region.lines) and not holds_images
+    figure.is_read = bool(region.lines) and not placed
     return figure
+
+
+def original(sheet: pymupdf.Page, region: Region, placed: list[dict]) -> bytes:
+    if len(placed) != 1 or region.lines or not placed[0]["xref"]:
+        return b""
+    area, turn = pymupdf.Rect(placed[0]["bbox"]), placed[0]["transform"]
+    if abs(area & region.area) < ORIGINAL_MIN_COVER * abs(region.area) or turn[0] <= 0 or turn[3] <= 0:
+        return b""
+    image = sheet.parent.extract_image(placed[0]["xref"])
+    return image["image"] if image and not image["smask"] and image["ext"] in ("png", "jpeg") else b""
 
 
 def render(sheet: pymupdf.Page, area: pymupdf.Rect, folder: ImageFolder, kind: Kind) -> Figure:
@@ -167,10 +190,15 @@ def read_links(sheet: pymupdf.Page) -> list[Link]:
     return [Link("", url) for url in dict.fromkeys(filter(None, urls))]
 
 
+def read_entries(sheet: pymupdf.Page) -> str:
+    entries = [str(widget.field_value) for widget in sheet.widgets()]
+    return "\n".join(entries + [annotation.info.get("content", "") for annotation in sheet.annots()])
+
+
 def read_notes(sheet: pymupdf.Page) -> list[str]:
     words = sheet.get_text("words")
     notes = []
-    for annotation in sheet.annots() or ():
+    for annotation in sheet.annots():
         kind = annotation.type[1]
         comment = " ".join(annotation.info.get("content", "").split())
         if kind in MARKED_TEXT:
@@ -182,7 +210,7 @@ def read_notes(sheet: pymupdf.Page) -> list[str]:
             )
             if marked or comment:
                 notes.append(f"- {MARKED_TEXT[kind]}: “{marked}”" + (f" Note: {comment}" if comment else ""))
-        elif kind in WRITTEN_NOTES and comment:
+        elif kind == STICKY_NOTE and comment:
             notes.append(f"- Note: {comment}")
     return notes
 

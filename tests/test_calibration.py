@@ -6,7 +6,7 @@ from doc2md import classify, furniture, layout, ocr, pdf, pipeline, regions, sou
 
 DOCUMENT = Path(__file__).parent.parent / "docs" / "calibration.md"
 ROW = re.compile(r"^\| `(\w+)` \| ([\d.]+) \|", re.MULTILINE)
-UNCALIBRATED = {"APPLE_VISION_TIMEOUT", "APPLE_VISION_PREPARATION_TIMEOUT", "APPLE_VISION_BATCH", "TESSERACT_TIMEOUT", "TEXT_FLAGS", "PAINTED", "STYLES", "INVISIBLE"}
+UNCALIBRATED = {"APPLE_VISION_TIMEOUT", "APPLE_VISION_PREPARATION_TIMEOUT", "APPLE_VISION_BATCH", "TESSERACT_TIMEOUT", "TEXT_FLAGS", "PAINTED", "STYLES", "INVISIBLE", "CLIPPED", "BEFORE_ANY_BOX"}
 
 
 class Calibration(unittest.TestCase):

@@ -1,4 +1,5 @@
 import math
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
@@ -8,9 +9,13 @@ WORD_GAP = 0.15
 SAME_BASELINE = 0.3
 RAISED_MIN_LIFT = 0.2
 RAISED_MAX_LIFT = 0.55
+RAISED_TOUCHING_LIFT = 0.9
 RAISED_MAX_SIZE = 0.75
 TEXT_FLAGS = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP | pymupdf.TEXT_IGNORE_ACTUALTEXT
 PAINTED = pymupdf.mupdf.FZ_STEXT_FILLED | pymupdf.mupdf.FZ_STEXT_STROKED
+CLIPPED = pymupdf.mupdf.FZ_STEXT_CLIPPED
+TICKS = str.maketrans("345678", "✓✔✕✖✗✘")
+RIGHT_TO_LEFT = {"R", "AL"}
 STYLES = pymupdf.TEXT_FONT_BOLD | pymupdf.TEXT_FONT_ITALIC | pymupdf.TEXT_FONT_MONOSPACED
 HORIZONTAL = (1.0, 0.0)
 
@@ -28,7 +33,7 @@ class Word:
     url: str = ""
 
     def gap(self, other: "Word") -> float:
-        if abs(self.baseline - other.baseline) > RAISED_MAX_LIFT * max(self.size, other.size):
+        if abs(self.baseline - other.baseline) > RAISED_TOUCHING_LIFT * max(self.size, other.size):
             return math.inf
         return max(self.start - other.end, other.start - self.end) / max(self.size, other.size)
 
@@ -79,8 +84,10 @@ def spell(line: dict) -> Iterator[Word]:
     across, down = line["dir"]
     word: Word | None = None
     for span in line["spans"]:
-        if not (span["alpha"] and span["char_flags"] & PAINTED):
+        painted = span["alpha"] and span["char_flags"] & PAINTED
+        if not (painted or span["char_flags"] & CLIPPED):
             continue
+        ticks = TICKS if "Dingbats" in span["font"] else {}
         for character in span["chars"]:
             if character["c"].isspace():
                 if word:
@@ -91,7 +98,7 @@ def spell(line: dict) -> Iterator[Word]:
             along = [x * across + y * down for x in (box.x0, box.x1) for y in (box.y0, box.y1)]
             x, y = character["origin"]
             letter = Word(
-                character["c"], box, min(along), max(along), y * across - x * down, span["size"],
+                character["c"].translate(ticks), box, min(along), max(along), y * across - x * down, span["size"],
                 span["flags"] & STYLES, bool(span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT),
             )
             if word and letter.gap(word) <= WORD_GAP and letter.raised == word.raised:
@@ -117,21 +124,25 @@ def on_one_line(pieces: list[TypedLine]) -> list[TypedLine]:
         return pieces
     rows: list[list[TypedLine]] = []
     for piece in sorted(pieces, key=lambda piece: base(piece).baseline):
-        if rows and share_a_line(base(rows[-1][0]), base(piece)):
+        if rows and any(share_a_line(base(earlier), base(piece)) for earlier in rows[-1]):
             rows[-1].append(piece)
         else:
             rows.append([piece])
-    return [
-        raise_marks(TypedLine(tuple(
-            word for piece in sorted(row, key=lambda piece: piece.area.x0) for word in piece.words
-        )))
-        for row in rows
-    ]
+    return [raise_marks(TypedLine(tuple(word for piece in in_reading_order(row) for word in piece.words))) for row in rows]
+
+
+def in_reading_order(row: list[TypedLine]) -> list[TypedLine]:
+    letters = [unicodedata.bidirectional(letter) for piece in row for letter in piece.text]
+    backwards = sum(kind in RIGHT_TO_LEFT for kind in letters) > letters.count("L")
+    return sorted(row, key=lambda piece: -piece.area.x1 if backwards else piece.area.x0)
 
 
 def share_a_line(above: Word, below: Word) -> bool:
     size = max(above.size, below.size)
-    reach = RAISED_MAX_LIFT if above.size <= RAISED_MAX_SIZE * below.size else SAME_BASELINE
+    reach = SAME_BASELINE
+    if above.size <= RAISED_MAX_SIZE * below.size:
+        touching = max(above.start - below.end, below.start - above.end) < SAME_BASELINE * size
+        reach = RAISED_TOUCHING_LIFT if touching else RAISED_MAX_LIFT
     return below.baseline - above.baseline < reach * size
 
 

@@ -55,7 +55,12 @@ Measured on 23 public PDFs, 965 pages (29 December 2026, PyMuPDF 2.3, pypdfium2 
 
 | Constant | Value | Evidence |
 |---|---|---|
-| `SCAN_MIN_COVER` | 0.5 | Share of the page under images when nothing is typed on it. Scans fill the page. |
+| `ORIGINAL_MIN_COVER` | 0.9 | A picture region that is this much one image keeps the image's own file. Enlarging a photograph to 200 dpi cut its edge density from 0.066 to 0.035, enough to stop it reading as a photograph. |
+| `PICTURE_MIN_SIDE` | 18.0 | Points; 50 pixels at 200 dpi, the size of an icon. |
+| `BACKGROUND_MIN_COVER` | 0.9 | An image this large behind typed text is the paper, not a figure. |
+| `SIDEWAYS_MIN_SHARE` | 0.8 | Share of letters set sideways that turns the page. |
+| `REDACTION_INSET` | 0.3 | Of the text's height. Without it, erasing an unseen line also erased a visible line 11 points below. |
+| `CONTRAST_MAX_LONG_SIDE` | 2600 | Pixels. A 60,000-point page cannot be drawn at full size. |
 | `GARBLED_MIN_SHARE` | 0.1 | Share of letters the font cannot name. A broken paper had 71% on a typical page; the other 22 files had none that high. |
 | `HEADING_MIN_SHARE` | 0.04 | A heading size used by fewer than this share of a document's headings takes the level of the nearest common size. Without it, a 303-page report put its chart titles at level 6. |
 | `DEEPEST_HEADING` | 6 | Markdown has no seventh level. |
@@ -65,12 +70,13 @@ Measured on 23 public PDFs, 965 pages (29 December 2026, PyMuPDF 2.3, pypdfium2 
 | `SAME_BASELINE` | 0.3 | Pieces on one line, in letter sizes. |
 | `RAISED_MIN_LIFT` | 0.2 | Footnote marks sit about a third of a letter higher. |
 | `RAISED_MAX_LIFT` | 0.55 | Lines of text are at least a full letter apart. |
+| `RAISED_TOUCHING_LIFT` | 0.9 | The cents on a price tag, `$49⁹⁹`, sit higher than a footnote mark but touch the price. |
 | `RAISED_MAX_SIZE` | 0.75 | Marks are about 0.6 to 0.7 of the text beside them. |
 | `BOUNDARY_TOLERANCE` | 1.0 | Points a word may cross a column edge before the edge counts as cutting it. |
 | `TIGHT_GAP` | 0.24 | In `2.3 · 10¹⁹` the gaps are about 0.2. A column edge there is a mistake. |
 | `PHRASE_GAP` | 0.6 | Words closer than this are one phrase. |
 
-**Second reading.** PDFium reads the same page independently, and any number found by only one of them puts the page in a warning. Of 965 pages it flagged 6. It cannot catch a number that both read the same way but the table model puts in the wrong cell.
+**Second reading.** PDFium reads the same page independently, and any number found by only one of them puts the page in a warning. Numbers inside a chart may be glued together along an axis; those are matched against neighbouring labels. It cannot catch a number that both read the same way but the table model puts in the wrong cell.
 
 ## Rendering scans (`pdf.py`)
 

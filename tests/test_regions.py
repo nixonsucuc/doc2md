@@ -123,7 +123,7 @@ class SecondReading(Isolated):
         self.assertEqual(self.disputed(), set())
 
     def test_a_glued_figure_is_caught(self):
-        self.assertEqual(self.disputed(lambda text: text.replace("2,791", "22,791")), {"22"})
+        self.assertEqual(self.disputed(lambda text: text.replace("2,791", "22,791")), {"2,791", "22,791"})
 
     def test_a_lost_figure_is_caught(self):
         self.assertEqual(self.disputed(lambda text: text.replace("Archive copy 1810", "")), {"1810"})

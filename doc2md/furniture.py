@@ -1,7 +1,7 @@
 import re
 from collections import Counter
 
-from .layout import typical
+from .layout import SENTENCE_ENDINGS, typical
 from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
@@ -66,7 +66,7 @@ def plain(markdown: str) -> str:
 
 
 def keys(text: str, index: int) -> set[str]:
-    number = page_number(text)
+    number = "" if text.endswith(SENTENCE_ENDINGS) else page_number(text)
     return {signature(text), f"page{numeric(number) - index}" if number else ""} - {""}
 
 
