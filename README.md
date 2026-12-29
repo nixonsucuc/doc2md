@@ -4,7 +4,7 @@
 
 doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python, no Terminal and no AI models to download. Whatever it cannot read is named inside the file.
 
-<img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a presentation and a book, each converted and ready to copy">
+<img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a spreadsheet and an email, each converted and ready to copy">
 
 ## What you get
 
