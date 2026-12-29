@@ -1,6 +1,7 @@
 import json
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from doc2md import ConversionError
 from tests import fixtures
@@ -51,6 +52,33 @@ class Pdf(Isolated):
         result, _ = self.convert(fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo()))
         self.assertEqual(result.warnings, ["OCR found no text on page 1"])
 
+    def test_words_split_across_scanned_lines_use_the_whole_document(self):
+        readings = iter([column("attention-based models"), column("an attention-", "based famil-", "iarity")])
+        self.enter(mock.patch("doc2md.ocr.available", return_value=True))
+        self.enter(mock.patch("doc2md.ocr.read_images", lambda paths, *_: {path: next(readings) for path in paths}))
+        source = fixtures.scanned_pdf(self.tmp / "book.pdf", fixtures.gradient_photo(), fixtures.gradient_photo((700, 500)))
+        self.assertIn("an attention-based familiarity", self.convert(source)[1])
+
+    def test_numbered_chapters_survive(self):
+        _, markdown = self.convert(fixtures.chapters_pdf(self.tmp / "chapters.pdf"))
+        for number in range(1, 5):
+            self.assertIn(f"<!-- page {number} -->\n\n# Chapter {number}\n", markdown)
+
+    def test_losing_the_structure_of_a_pdf_is_reported(self):
+        self.enter(mock.patch("pdf_inspector.extract_pages_markdown", side_effect=RuntimeError("no parser")))
+        result, markdown = self.convert(fixtures.report_pdf(self.tmp / "report.pdf"))
+        self.assertIn("no parser", result.warnings[0])
+        self.assertIn("Section D", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+
+    def test_a_link_that_begins_another_is_kept(self):
+        source = fixtures.linked_words_pdf(
+            self.tmp / "links.pdf", {"pricing": "https://example.com/pricing", "homepage": "https://example.com"}
+        )
+        _, markdown = self.convert(source)
+        self.assertIn("(https://example.com/pricing)", markdown)
+        self.assertIn("(https://example.com)", markdown)
+
     def test_link_annotations_become_links(self):
         _, markdown = self.convert(fixtures.linked_pdf(self.tmp / "links.pdf"))
         self.assertIn("[Schedule a consultation today](https://example.com/book)", markdown)
@@ -92,7 +120,8 @@ class OtherFormats(Isolated):
     def test_a_logo_leaves_no_trace(self):
         result, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.small_logo()))
         self.assertNotIn("![", markdown)
-        self.assertEqual(list((Path(result.markdown).parent / "images").iterdir()), [])
+        self.assertEqual(result.images, 0)
+        self.assertFalse((Path(result.markdown).parent / "images").exists())
 
     def test_flat_art_stays_only_if_it_says_something(self):
         source = fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box"))
@@ -101,8 +130,43 @@ class OtherFormats(Isolated):
         self.ocr_returns([])
         self.assertNotIn("![", self.convert(source)[1])
 
+    def test_flat_art_is_kept_when_ocr_fails(self):
+        self.enter(mock.patch("doc2md.ocr.available", return_value=True))
+        self.enter(mock.patch("doc2md.ocr.read_images", return_value={}))
+        result, markdown = self.convert(fixtures.docx(self.tmp / "notes.docx", fixtures.text_image("box")))
+        self.assertIn("![", markdown)
+        self.assertEqual(result.warnings, ["OCR failed on 1 image"])
+
+    def test_image_names_may_hold_spaces_and_brackets(self):
+        self.ocr_returns(column("words"))
+        self.save("my chart (1).png", fixtures.text_image("INVOICE"))
+        result, markdown = self.convert(fixtures.html(self.tmp / "page.html", '<img src="my chart (1).png" title="t">'))
+        self.assertEqual((result.images, result.warnings), (1, []))
+        self.assertIn("](images/image-", markdown)
+
+    def test_images_that_cannot_be_opened_are_named(self):
+        body = '<p>Text</p><img alt="Sketch" src="data:image/svg+xml;base64,PHN2Zy8+"><img src="gone.png">'
+        result, markdown = self.convert(fixtures.html(self.tmp / "page.html", body))
+        self.assertEqual(result.warnings, ["2 images could not be opened: Sketch, gone.png"])
+        self.assertIn("<!-- doc2md: 2 images could not be opened: Sketch, gone.png -->", markdown)
+
+    def test_images_with_the_same_name_are_told_apart_or_reported(self):
+        self.ocr_returns(column("words"))
+        images = {"ch1/fig.png": fixtures.text_image("ONE"), "ch2/fig.png": fixtures.text_image("TWO")}
+        by_folder = {f"ch{n}.xhtml": f'<img src="ch{n}/fig.png">' for n in (1, 2)}
+        result, _ = self.convert(fixtures.epub(self.tmp / "clear.epub", by_folder, images))
+        self.assertEqual((result.images, result.warnings), (2, []))
+        ambiguous = {f"ch{n}/page.xhtml": '<img src="fig.png">' for n in (1, 2)}
+        result, _ = self.convert(fixtures.epub(self.tmp / "unclear.epub", ambiguous, images))
+        self.assertEqual((result.images, result.warnings), (0, ["2 images could not be opened: fig.png"]))
+
+    def test_hyphens_in_typed_text_are_untouched(self):
+        content = "Section Alpha-\nIntroduction\n\nfoo- bar"
+        (self.tmp / "notes.txt").write_text(content)
+        self.assertEqual(self.convert(self.tmp / "notes.txt")[1], content + "\n")
+
     def test_html_images_come_from_data_or_the_same_folder_only(self):
-        self.ocr_returns([])
+        self.ocr_returns(column("words"))
         site = self.tmp / "site"
         site.mkdir()
         self.save("secret.png", fixtures.flowchart())

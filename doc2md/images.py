@@ -5,7 +5,7 @@ import io
 import re
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote
 
@@ -13,7 +13,10 @@ from PIL import Image
 
 from .model import Figure, Page
 
-IMAGE_REFERENCE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+IMAGE_REFERENCE = re.compile(
+    r"!\[([^\]]*)\]\((data:[^)\s]+|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+\"[^\"]*\")?\)"
+)
+REMOTE = re.compile(r"(?:https?:)?//", re.IGNORECASE)
 DATA_URI = re.compile(r"data:image/[^;,]+;base64,(.+)", re.DOTALL)
 
 Resolve = Callable[[str], bytes | None]
@@ -23,6 +26,7 @@ Resolve = Callable[[str], bytes | None]
 class ImageFolder:
     path: Path
     linked: bool = True
+    unread: list[str] = field(default_factory=list)
 
     def add(self, data: bytes, label: str = "image", alt: str = "") -> Figure | None:
         try:
@@ -48,11 +52,15 @@ def from_data_uri(reference: str) -> bytes | None:
 
 
 def from_archive(archive: zipfile.ZipFile) -> Resolve:
-    entries = {PurePosixPath(name).name: name for name in archive.namelist()}
+    names = archive.namelist()
 
     def resolve(reference: str) -> bytes | None:
-        entry = entries.get(PurePosixPath(unquote(reference)).name)
-        return archive.read(entry) if entry else None
+        parts = [part for part in PurePosixPath(unquote(reference)).parts if part not in ("..", "/")]
+        for tail in (parts, parts[-1:]):
+            matches = [name for name in names if tail and list(PurePosixPath(name).parts[-len(tail):]) == tail]
+            if matches:
+                return archive.read(matches[0]) if len(matches) == 1 else None
+        return None
 
     return resolve
 
@@ -77,6 +85,8 @@ def adopt_images(markdown: str, folder: ImageFolder, resolve: Resolve) -> Page:
             data = resolve(reference)
         figure = folder.add(data, alt=alt) if data else None
         if figure is None:
+            if not REMOTE.match(reference):
+                folder.unread.append(alt if reference.startswith("data:") else reference)
             return alt if reference.startswith("data:") else match.group()
         figures.setdefault(figure.href, figure)
         return f"![{alt}]({figure.href})"

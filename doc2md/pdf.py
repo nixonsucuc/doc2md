@@ -1,4 +1,3 @@
-import logging
 import re
 import statistics
 from pathlib import Path
@@ -6,9 +5,7 @@ from pathlib import Path
 import fitz
 
 from .images import ImageFolder
-from .model import Document, Figure, Kind, Link, Page, Unit
-
-logger = logging.getLogger("doc2md")
+from .model import Document, Figure, Kind, Line, Link, Page, Unit
 
 RENDER_DPI = 200
 RENDER_MAX_LONG_SIDE = 2600
@@ -40,8 +37,13 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
             raise UnreadablePdf("the PDF is password-protected")
         document = Document(pages=[], title=declared_title(pdf))
         extracted_images: set[int] = set()
-        for sheet, (text, ocr_reason) in zip(pdf, extract_text(path, pdf)):
-            page = Page(text=text, links=read_links(sheet), unit=Unit.PAGE)
+        try:
+            extracted = extract_markdown(path, len(pdf))
+        except Exception as error:
+            document.warnings.append(f"headings and tables were lost because pdf-inspector failed: {error}")
+            extracted = extract_plain_text(pdf)
+        for sheet, (text, ocr_reason) in zip(pdf, extracted):
+            page = Page(text=text, links=read_links(sheet), lines=read_lines(sheet), unit=Unit.PAGE)
             if ocr_reason:
                 page.facsimile = render(sheet, scans, Kind.SCAN)
             elif is_drawn_as_diagram(sheet):
@@ -56,20 +58,31 @@ def read_pdf(path: Path, images: ImageFolder, scans: ImageFolder) -> Document:
     return document
 
 
-def extract_text(path: Path, pdf: fitz.Document) -> list[tuple[str, str]]:
-    try:
-        import pdf_inspector
+def extract_markdown(path: Path, page_count: int) -> list[tuple[str, str]]:
+    import pdf_inspector
 
-        extracted = pdf_inspector.extract_pages_markdown(str(path)).pages
-        by_index = {page.page: page for page in extracted}
-        return [
-            (page.markdown or "", (page.ocr_reason or "scanned") if page.needs_ocr else "")
-            for page in (by_index[index] for index in range(len(pdf)))
-        ]
-    except Exception as error:
-        logger.warning(f"pdf-inspector failed ({error}); headings and tables will be lost")
-        texts = [sheet.get_text() for sheet in pdf]
-        return [(text, "" if text.strip() else "scanned") for text in texts]
+    by_index = {page.page: page for page in pdf_inspector.extract_pages_markdown(str(path)).pages}
+    return [
+        (page.markdown or "", (page.ocr_reason or "scanned") if page.needs_ocr else "")
+        for page in (by_index[index] for index in range(page_count))
+    ]
+
+
+def extract_plain_text(pdf: fitz.Document) -> list[tuple[str, str]]:
+    texts = [sheet.get_text() for sheet in pdf]
+    return [(text, "" if text.strip() else "scanned") for text in texts]
+
+
+def read_lines(sheet: fitz.Page) -> list[Line]:
+    width, height = sheet.rect.width, sheet.rect.height
+    lines = []
+    for block in sheet.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block["lines"]:
+            text = "".join(span["text"] for span in line["spans"]).strip()
+            box = (fitz.Rect(line["bbox"]) * sheet.rotation_matrix).normalize()
+            if text:
+                lines.append(Line(text, box.x0 / width, 1 - box.y1 / height, box.width / width, box.height / height))
+    return lines
 
 
 def render(sheet: fitz.Page, folder: ImageFolder, kind: Kind) -> Figure:
@@ -104,6 +117,8 @@ def embedded_images(
         figure = extracted and folder.add(extracted["image"], f"page{sheet.number + 1}")
         if figure:
             figures.append(figure)
+        else:
+            folder.unread.append(f"one on page {sheet.number + 1}")
     return figures
 
 

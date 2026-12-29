@@ -2,6 +2,7 @@ import re
 import statistics
 from collections import Counter
 
+from .layout import HEADING_HEIGHT
 from .model import Line, Page, Unit
 
 EDGE_BAND = 0.08
@@ -12,7 +13,9 @@ ROMAN = r"(?=[ivxlc]{2})c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 NUMBER = rf"\d{{1,4}}|{ROMAN}"
 EDGE_NUMBER = re.compile(rf"^\W*({NUMBER})\b|\b({NUMBER})\W*$", re.IGNORECASE)
 VARIABLE_PART = re.compile(r"\d+|\b[ivxlcdm]{1,7}\b", re.IGNORECASE)
-EMPHASIS = re.compile(r"[*_`]+")
+BARE_NUMBER = re.compile(NUMBER, re.IGNORECASE)
+WORD = re.compile(r"[^\W_]+")
+TAG = re.compile(r"</?\w+>")
 ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
 
@@ -21,7 +24,7 @@ def signature(text: str) -> str:
 
 
 def page_number(text: str) -> str:
-    match = EDGE_NUMBER.search(EMPHASIS.sub("", text).strip())
+    match = EDGE_NUMBER.search(text.strip())
     return (match.group(1) or match.group(2)) if match else ""
 
 
@@ -49,38 +52,63 @@ def keep_ascending(numbers: list[str]) -> list[str]:
     return [number if index in keep else "" for index, number in enumerate(numbers)]
 
 
-def edge_lines(page: Page) -> list[str]:
+def in_margin(line: Line) -> bool:
+    return not EDGE_BAND < line.bottom < 1 - EDGE_BAND
+
+
+def candidates(page: Page, index: int) -> list[tuple[str, Line]]:
     if page.facsimile and page.facsimile.lines:
         lines = page.facsimile.lines
         measure = statistics.median(line.width for line in lines)
         return [
-            line.text for line in lines
-            if not EDGE_BAND < line.bottom < 1 - EDGE_BAND and line.width < measure * MAX_WIDTH
+            (signature(line.text), line) for line in lines
+            if in_margin(line) and line.width < measure * MAX_WIDTH
         ]
-    lines = [line for line in page.text.splitlines() if line.strip()]
-    return [lines[0], lines[-1]] if lines else []
+    if not page.lines:
+        return []
+
+    body_height = statistics.median_low(line.height for line in page.lines)
+    found = [
+        (signature(line.text), line) for line in page.lines
+        if in_margin(line) and line.height < body_height * HEADING_HEIGHT
+    ]
+    for outermost in (max(page.lines, key=lambda line: line.bottom), min(page.lines, key=lambda line: line.bottom)):
+        if not in_margin(outermost) and BARE_NUMBER.fullmatch(outermost.text):
+            found.append((f"page{numeric(outermost.text) - index}", outermost))
+    return found
 
 
-def remove_lines(page: Page, unwanted: set[str]) -> None:
-    page.text = "\n".join(line for line in page.text.splitlines() if line not in unwanted).strip()
-    if page.facsimile:
-        page.facsimile.reading = [
-            item for item in page.facsimile.reading
-            if not (isinstance(item, Line) and item.text in unwanted)
-        ]
+def words_in(*texts: str) -> Counter[str]:
+    return Counter(word for text in texts for word in WORD.findall(TAG.sub("", text.lower())))
+
+
+def without_edges(page: Page, furniture: list[Line]) -> str:
+    body = [line.text for line in page.lines if line not in furniture]
+    removable = words_in(*(line.text for line in furniture)) & (words_in(page.text) - words_in(*body))
+    lines = page.text.strip().splitlines()
+    for edge in (0, -1):
+        while lines:
+            words = words_in(lines[edge])
+            if lines[edge].strip() and not (words and words <= removable):
+                break
+            removable -= words
+            lines.pop(edge)
+    return "\n".join(lines)
 
 
 def strip_furniture(pages: list[Page]) -> None:
     pages = [page for page in pages if page.unit is Unit.PAGE]
-    edges = [edge_lines(page) for page in pages]
-    appearances = Counter(key for lines in edges for key in {signature(line) for line in lines})
+    edges = [candidates(page, index) for index, page in enumerate(pages)]
+    appearances = Counter(key for found in edges for key in {key for key, _ in found})
     running = {key for key, count in appearances.items() if key and count >= MIN_PAGES}
 
     numbers = []
-    for page, lines in zip(pages, edges):
-        repeated = [line for line in lines if signature(line) in running]
-        remove_lines(page, set(repeated))
-        numbers.append(next(filter(None, map(page_number, repeated)), ""))
+    for page, found in zip(pages, edges):
+        repeated = [line for key, line in found if key in running]
+        page.text = without_edges(page, repeated)
+        if page.facsimile:
+            page.facsimile.reading = [item for item in page.facsimile.reading if item not in repeated]
+        numbers.append(next(filter(None, (page_number(line.text) for line in repeated)), ""))
 
     for page, number in zip(pages, keep_ascending(numbers)):
         page.printed_number = number

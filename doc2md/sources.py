@@ -98,8 +98,11 @@ def read_email(path: Path, images: ImageFolder) -> Document:
     page = adopt_images(email_body(message), images, resolve)
     placed = {figure.path for figure in page.figures}
     for part in pictures:
-        figure = images.add(part.get_payload(decode=True), alt=part.get_filename() or "inline image")
-        if figure and figure.path not in placed:
+        name = part.get_filename() or "inline image"
+        figure = images.add(part.get_payload(decode=True), alt=name)
+        if figure is None:
+            images.unread.append(name)
+        elif figure.path not in placed:
             page.figures.append(figure)
 
     headers = [f"**{name}:** {message[name]}" for name in ("From", "To", "Cc", "Date") if message[name]]

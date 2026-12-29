@@ -13,10 +13,10 @@ On other systems, install `tesseract` in place of `mac/build.sh`. It reads scann
 ## What you get
 
 - **Scanned pages as real Markdown:** paragraphs, headings, lists and tables, rebuilt from where each line sits on the page.
-- **Pages you can cite.** Every PDF page opens with `<!-- page 12, printed 48 -->`. The printed number appears when the scan shows one. Running headers are gone.
+- **Pages you can cite.** Every page of a longer PDF opens with `<!-- page 12, printed 48 -->`. The printed number appears when the scan shows one. Running headers are gone.
 - **Images where they belong.** Pictures stay beside their paragraph with their text quoted under them. Logos are dropped. Photographs are linked, not uploaded.
 - **Diagrams described once.** Descriptions are marked as generated and kept, so converting again costs nothing.
-- **No silent gaps.** A page OCR could not read, a diagram nobody described, or a file in a ZIP that would not open is named in the output and in `report.json`.
+- **No silent gaps.** A page OCR could not read, a diagram nobody described, or a file in a ZIP that would not open is named in a comment at the end of the Markdown and in `report.json`.
 
 Reads PDF, DOCX, PPTX, EPUB, HTML, CSV, TXT, Markdown, JSON, XML, `.ipynb`, `.eml`, `.msg`, ZIP and images.
 

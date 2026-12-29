@@ -38,6 +38,20 @@ class AppleVisionHelper(Isolated):
             Line("above", 0.1, 0.8, 0.3, 0.02), Table((("North", "12%"),)), Line("below", 0.1, 0.2, 0.3, 0.02),
         ])
 
+    def test_a_table_is_never_lost_and_an_empty_one_hides_nothing(self):
+        found = {"box": [0.1, 0.4, 0.8, 0.2], "rows": [["North", "12%"]]}
+        empty = {"box": [0.1, 0.7, 0.8, 0.2], "rows": [["", ""]]}
+        reading = self.read(self.page(("above", [0.1, 0.8, 0.3, 0.02]), tables=[empty, found]))
+        self.assertEqual(reading, [Line("above", 0.1, 0.8, 0.3, 0.02), Table((("North", "12%"),))])
+
+    def test_a_failing_helper_is_reported(self):
+        binary = self.tmp / "helper"
+        binary.write_text("#!/bin/sh\necho 'a.png: no such image' >&2\nexit 1\n")
+        binary.chmod(0o755)
+        with mock.patch.object(ocr, "APPLE_VISION", binary), self.assertLogs("doc2md", "WARNING") as logs:
+            self.assertEqual(ocr.read_images([Path("a.png")], "vision", "eng"), {})
+        self.assertIn("no such image", logs.output[0])
+
     def test_cyrillic_lookalikes_are_latin_unless_cyrillic_was_asked_for(self):
         page = self.page(("А6 НЗ", [0, 0, 1, 1]))
         self.assertEqual(self.read(page)[0].text, "A6 H3")

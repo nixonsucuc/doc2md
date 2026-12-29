@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .model import counted
-from .pipeline import ConversionError, Result, claim_folder, convert
+from .pipeline import ConversionError, Result, convert
 from .settings import Settings
 
 
@@ -25,12 +25,12 @@ def main(arguments: list[str] | None = None) -> int:
         vision_model=options.model,
         vision_hard_cap=min(options.max_vision, settings.vision_hard_cap),
     )
+    output = options.output
+    if output and len(options.files) > 1:
+        settings, output = replace(settings, output_dir=str(output)), None
 
     failures = 0
     for file in options.files:
-        output = options.output
-        if output and len(options.files) > 1:
-            output = claim_folder(output, file.resolve())
         try:
             result = convert(
                 file,
@@ -55,6 +55,13 @@ def main(arguments: list[str] | None = None) -> int:
     return 1 if failures else 0
 
 
+def count(text: str) -> int:
+    number = int(text)
+    if number < 0:
+        raise ValueError
+    return number
+
+
 def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="doc2md",
@@ -66,7 +73,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser.add_argument("--no-vision", action="store_true", help="never send a diagram to Gemini")
     parser.add_argument("--vision-ok", action="store_true",
                         help=f"approve describing more than {settings.vision_warn_threshold} diagrams")
-    parser.add_argument("--max-vision", type=int, default=settings.vision_hard_cap, metavar="N",
+    parser.add_argument("--max-vision", type=count, default=settings.vision_hard_cap, metavar="N",
                         help=f"describe at most N diagrams (never above {settings.vision_hard_cap})")
     parser.add_argument("-m", "--model", default=settings.vision_model, help="vision model (default: %(default)s)")
     parser.add_argument("--keep-page-scans", action="store_true", help="keep and link the image of each scanned page")

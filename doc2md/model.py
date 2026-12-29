@@ -67,6 +67,7 @@ class Page:
     figures: list[Figure] = field(default_factory=list)
     links: list[Link] = field(default_factory=list)
     facsimile: Figure | None = None
+    lines: list[Line] = field(default_factory=list)
     printed_number: str = ""
     unit: Unit = Unit.WHOLE
     file: str = ""

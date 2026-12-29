@@ -85,11 +85,10 @@ struct JobRow: View {
             Text(outcome.summary).foregroundStyle(.secondary)
             if outcome.awaitsApproval {
                 Button(approvalTitle(outcome), action: approve).controlSize(.small).padding(.top, 2)
-            } else {
-                ForEach(outcome.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
+            }
+            ForEach(outcome.unansweredWarnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }

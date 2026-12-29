@@ -44,6 +44,8 @@ struct Span {
         high = max(high, end)
     }
 
+    var isEmpty: Bool { low > high }
+
     func distance(to value: CGFloat) -> CGFloat { max(low - value, value - high, 0) }
 }
 
@@ -79,7 +81,7 @@ struct Grid {
     }
 
     mutating func place(_ line: Recognized) {
-        let crossed = columns.filter { line.box.minX < $0.low && $0.high < line.box.maxX }
+        let crossed = columns.filter { !$0.isEmpty && line.box.minX < $0.low && $0.high < line.box.maxX }
         guard crossed.count < 2,
               let row = nearest(rows, to: line.center.y),
               let column = nearest(columns, to: line.center.x)

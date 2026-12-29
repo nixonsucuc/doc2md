@@ -59,6 +59,24 @@ class Describing(Isolated):
         result, _ = self.convert(self.source)
         self.assertEqual((result.diagrams_reused, result.diagrams_described), (2, 1))
 
+    def test_spending_stops_when_answers_cost_more_than_expected(self):
+        self.configure(vision_daily_budget=8040)
+        self.gemini.return_value = ("## Flow", 9000)
+        self.assertEqual(self.outcome(), (1, 2, "budget"))
+
+    def test_the_same_diagram_twice_is_paid_for_once(self):
+        source = fixtures.repeated_diagram_pdf(self.tmp / "twice.pdf")
+        result, markdown = self.convert(source)
+        self.gemini.assert_called_once()
+        self.assertEqual((result.diagrams_described, result.diagrams_reused, result.diagrams_undescribed), (1, 1, 0))
+        self.assertEqual(markdown.count("## Flow"), 2)
+
+    def test_a_diagram_left_out_is_named_in_the_markdown_after_every_other_warning(self):
+        self.source.write_text(self.source.read_text().replace("</body>", '<img src="gone.png"></body>'))
+        result, markdown = self.convert(self.source, use_vision=False)
+        self.assertEqual(result.warnings, ["1 image could not be opened: gone.png", "3 diagrams not described: vision is off"])
+        self.assertTrue(markdown.endswith("<!-- doc2md: 3 diagrams not described: vision is off -->\n"))
+
     def test_yesterdays_spending_is_forgotten(self):
         self.configure(vision_daily_budget=8040)
         state = self.tmp / "state"

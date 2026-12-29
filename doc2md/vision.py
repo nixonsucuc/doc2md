@@ -92,14 +92,14 @@ class DescriptionCache:
         self.path(image).write_text(description, "utf-8")
 
 
-def allowance(wanted: int, settings: Settings, spent: int, approved: bool) -> tuple[int, Unsent | None]:
+def refusal(wanted: int, settings: Settings, enabled: bool, api_key: str, approved: bool) -> Unsent | None:
+    if not enabled:
+        return Unsent.DISABLED
+    if not api_key:
+        return Unsent.NO_KEY
     if wanted > settings.vision_warn_threshold and not approved:
-        return 0, Unsent.APPROVAL
-    affordable = max(0, settings.vision_daily_budget - spent) // settings.vision_tokens_per_image
-    allowed = min(wanted, settings.vision_hard_cap, affordable)
-    if allowed == wanted:
-        return allowed, None
-    return allowed, Unsent.BUDGET if allowed == affordable else Unsent.CAP
+        return Unsent.APPROVAL
+    return None
 
 
 def ask_gemini(image: Path, model: str, api_key: str) -> tuple[str, int]:
@@ -119,39 +119,44 @@ def describe(figures: list[Figure], settings: Settings, *, enabled: bool, approv
     cache = DescriptionCache(settings.state, settings.vision_model)
     ledger = Ledger(settings.state)
 
+    pending: dict[Path, list[Figure]] = {}
     for figure in figures:
         figure.description = cache.get(figure.path)
-    pending = [figure for figure in figures if not figure.description]
-    outcome.reused = len(figures) - len(pending)
+        if figure.description:
+            outcome.reused += 1
+        else:
+            pending.setdefault(cache.path(figure.path), []).append(figure)
     if not pending:
         return outcome
 
     api_key = os.environ.get("GEMINI_API_KEY", "")
-    if not enabled:
-        allowed, outcome.reason = 0, Unsent.DISABLED
-    elif not api_key:
-        allowed, outcome.reason = 0, Unsent.NO_KEY
-    else:
-        allowed, outcome.reason = allowance(len(pending), settings, ledger.spent_today(), approved)
+    outcome.reason = refusal(len(pending), settings, enabled, api_key, approved)
+    waiting = [] if outcome.reason else list(pending.values())
+    if waiting:
+        logger.info(f"Describing up to {counted(min(len(waiting), settings.vision_hard_cap), 'diagram')}")
 
-    if allowed:
-        estimate = allowed * settings.vision_tokens_per_image
-        share = estimate / settings.vision_daily_budget
-        logger.info(f"Describing {counted(allowed, 'diagram')}: about {estimate:,} tokens, {share:.0%} of the daily budget")
-
-    for figure in pending[:allowed]:
+    for sent, (figure, *copies) in enumerate(waiting):
+        if sent == settings.vision_hard_cap:
+            outcome.reason = Unsent.CAP
+            break
+        if ledger.spent_today() + settings.vision_tokens_per_image > settings.vision_daily_budget:
+            outcome.reason = Unsent.BUDGET
+            break
         try:
-            figure.description, tokens = ask_gemini(figure.path, settings.vision_model, api_key)
+            description, tokens = ask_gemini(figure.path, settings.vision_model, api_key)
         except Exception as error:
             outcome.error = (getattr(error, "message", None) or str(error))[:ERROR_MAX_LENGTH]
             continue
         ledger.record(tokens)
         outcome.tokens += tokens
-        if figure.description:
-            cache.put(figure.path, figure.description)
+        if description:
+            cache.put(figure.path, description)
             outcome.described += 1
+            outcome.reused += len(copies)
+            for same in (figure, *copies):
+                same.description = description
 
-    outcome.undescribed = len(pending) - outcome.described
+    outcome.undescribed = sum(not figure.description for figure in figures)
     if outcome.undescribed and outcome.reason is None:
         outcome.reason = Unsent.FAILED
     return outcome

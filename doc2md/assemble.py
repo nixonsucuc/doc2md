@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 
 from .layout import reflow, rejoin_wrapped_words, vocabulary
 from .model import Document, Figure, Kind, Link, Page, Unit
@@ -6,18 +7,42 @@ from .model import Document, Figure, Kind, Link, Page, Unit
 LEADING_HEADING = re.compile(r"\s*#{1,2}\s")
 
 
+@dataclass(frozen=True)
+class Transcriber:
+    vision_model: str
+    known: set[str]
+
+    def typed(self, page: Page) -> str:
+        return rejoin_wrapped_words(page.text, self.known) if page.unit is Unit.PAGE else page.text
+
+    def read(self, figure: Figure) -> str:
+        return rejoin_wrapped_words(reflow(figure.reading), self.known)
+
+    def described(self, figure: Figure) -> str:
+        if not figure.description:
+            return ""
+        return f"<!-- diagram described by {self.vision_model} -->\n\n{figure.description}"
+
+
 def assemble(document: Document, vision_model: str) -> str:
-    known = vocabulary([page.text for page in document.pages])
+    known = vocabulary([
+        *(page.text for page in document.pages), *(reflow(figure.reading) for figure in document.figures)
+    ])
+    transcriber = Transcriber(vision_model, known)
     sections = []
     for name, pages in document.files:
-        bodies = [rejoin_wrapped_words(render_page(page, vision_model), known) for page in pages]
+        bodies = [render_page(page, transcriber) for page in pages]
         if name:
             sections.append(f"# {name}")
         elif document.title and not LEADING_HEADING.match("\n".join(bodies)):
             sections.append(f"# {document.title}")
         for number, (page, body) in enumerate(zip(pages, bodies), 1):
             sections += [anchor(number, page) if len(pages) > 1 else "", body]
-    return join(*sections) + "\n"
+    return join(*sections, *map(gap, document.warnings)) + "\n"
+
+
+def gap(warning: str) -> str:
+    return f"<!-- doc2md: {warning.replace('-->', '-- >')} -->"
 
 
 def join(*blocks: str) -> str:
@@ -31,13 +56,13 @@ def anchor(number: int, page: Page) -> str:
     return f"<!-- {page.unit.value} {number}{printed} -->"
 
 
-def render_page(page: Page, vision_model: str) -> str:
-    body = page.text
+def render_page(page: Page, transcriber: Transcriber) -> str:
+    body = transcriber.typed(page)
     if page.facsimile:
-        content = described(page.facsimile, vision_model) or reflow(page.facsimile.reading)
-        body = join(embed(page.facsimile), content or page.text)
+        content = transcriber.described(page.facsimile) or transcriber.read(page.facsimile)
+        body = join(embed(page.facsimile), content or body)
     for figure in page.figures:
-        body = place(body, figure, vision_model)
+        body = place(body, figure, transcriber)
     return attach_links(body, page.links)
 
 
@@ -45,18 +70,12 @@ def embed(figure: Figure) -> str:
     return f"![{figure.alt}]({figure.href})" if figure.href else ""
 
 
-def described(figure: Figure, vision_model: str) -> str:
-    if not figure.description:
-        return ""
-    return f"<!-- diagram described by {vision_model} -->\n\n{figure.description}"
-
-
-def place(body: str, figure: Figure, vision_model: str) -> str:
+def place(body: str, figure: Figure, transcriber: Transcriber) -> str:
     reference = re.compile(rf"!\[[^\]]*\]\({re.escape(figure.href)}\)")
     if figure.kind is Kind.DECORATION:
         return reference.sub("", body)
 
-    detail = described(figure, vision_model) or quoted(reflow(figure.reading))
+    detail = transcriber.described(figure) or quoted(transcriber.read(figure))
     match = reference.search(body)
     if match is None:
         return join(body, embed(figure), detail)
@@ -76,7 +95,7 @@ def attach_links(body: str, links: list[Link]) -> str:
     unplaced = []
     for link in links:
         markdown = f"[{link.anchor}]({link.url})" if link.anchor else f"<{link.url}>"
-        if link.url in body:
+        if re.search(rf"{re.escape(link.url)}(?!\.?[\w/?#&=%-])", body):
             continue
         if link.anchor and body.count(link.anchor) == 1:
             body = body.replace(link.anchor, markdown)

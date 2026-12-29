@@ -55,7 +55,7 @@ def render_table(table: Table) -> str:
 
 
 def reflow(reading: Reading) -> str:
-    items = [item for item in reading if isinstance(item, Table) or item.text.strip()]
+    items = [item for item in reading if (item.rows if isinstance(item, Table) else item.text.strip())]
     lines = [item for item in items if isinstance(item, Line)]
     if not items:
         return ""
@@ -117,7 +117,8 @@ def reflow(reading: Reading) -> str:
 
 
 WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
-WRAPPED_WORD = re.compile(r"([^\W\d_]+)-(?: +|\n)([^\W\d_]+)(-?)")
+WRAPPED_WORD = re.compile(r"([^\W\d_]{2,})-(?: +|\n)([^\W\d_]+)(-?)")
+CODE_BLOCK = re.compile(r"(^```.*?^```)", re.DOTALL | re.MULTILINE)
 COMPOUND_PART_MIN_LENGTH = 4
 SUSPENDED_HYPHEN = {"and", "or", "to", "y", "o", "e", "u"}
 
@@ -142,4 +143,6 @@ def rejoin_wrapped_words(text: str, known: set[str]) -> str:
         is_compound = compound.lower() in known or joins_two_words or not tail.islower()
         return compound if is_compound else joined
 
-    return WRAPPED_WORD.sub(rejoin, text)
+    return "".join(
+        part if part.startswith("```") else WRAPPED_WORD.sub(rejoin, part) for part in CODE_BLOCK.split(text)
+    )

@@ -76,6 +76,9 @@ class Tables(unittest.TestCase):
             "before\n\n| Region | Growth |\n| --- | --- |\n| North | 12% |\n\nafter",
         )
 
+    def test_an_empty_table_is_nothing(self):
+        self.assertEqual(reflow([*column("before"), Table(())]), "before")
+
     def test_cells_cannot_break_the_grid(self):
         self.assertIn("| a\\|b c |  |", reflow([Table((("a|b\nc",), ("d", "e")))]))
 
@@ -100,5 +103,5 @@ class WrappedWords(unittest.TestCase):
         self.assertEqual(self.rejoin("English- to-German"), "English-to-German")
 
     def test_suspended_hyphens_and_dashes_are_untouched(self):
-        for text in ("pre- and post-war", "pre- y posguerra", "the 1990s - and then", "- item one"):
+        for text in ("pre- and post-war", "pre- y posguerra", "the 1990s - and then", "- item one", "A- team", "```\nfoo-\nbar\n```"):
             self.assertEqual(self.rejoin(text), text)

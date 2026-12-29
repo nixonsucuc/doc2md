@@ -56,6 +56,9 @@ def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Read
             for output in process.stdout.splitlines():
                 page = json.loads(output.translate(repairs))
                 readings[batch[page["index"]]] = weave(page["lines"], page["tables"])
+            for complaint in process.stderr.splitlines():
+                logger.warning(f"Apple Vision: {complaint}")
+            process.check_returncode()
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             logger.warning(f"Apple Vision failed ({error}); rebuild it with mac/build.sh")
             break
@@ -65,15 +68,16 @@ def read_with_apple_vision(paths: list[Path], languages: str) -> dict[Path, Read
 
 def weave(lines: list[dict], tables: list[dict]) -> Reading:
     reading: Reading = []
-    waiting = list(tables)
+    grids = [(table["box"], Table(rows)) for table in tables if (rows := without_empty_columns(table["rows"]))]
+    waiting = list(grids)
     for line in lines:
-        table = next((table for table in tables if encloses(table["box"], line["box"])), None)
-        if table is None:
+        grid = next((grid for grid in grids if encloses(grid[0], line["box"])), None)
+        if grid is None:
             reading.append(Line(line["text"], *line["box"]))
-        elif table in waiting:
-            waiting.remove(table)
-            reading.append(Table(without_empty_columns(table["rows"])))
-    return reading
+        elif grid in waiting:
+            waiting.remove(grid)
+            reading.append(grid[1])
+    return reading + [table for _, table in waiting]
 
 
 def without_empty_columns(rows: list[list[str]]) -> tuple[tuple[str, ...], ...]:
@@ -93,10 +97,11 @@ def read_with_tesseract(paths: list[Path], languages: str) -> dict[Path, Reading
     ).stdout.split()
     usable = "+".join(code for code in languages.split("+") if code in installed) or "eng"
     with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
-        return dict(zip(paths, pool.map(lambda path: tesseract(path, usable), paths)))
+        readings = zip(paths, pool.map(lambda path: tesseract(path, usable), paths))
+        return {path: reading for path, reading in readings if reading is not None}
 
 
-def tesseract(path: Path, languages: str) -> Reading:
+def tesseract(path: Path, languages: str) -> Reading | None:
     try:
         process = subprocess.run(
             ["tesseract", "stdin", "stdout", "-l", languages, "tsv"],
@@ -105,7 +110,7 @@ def tesseract(path: Path, languages: str) -> Reading:
         )
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning(f"Tesseract could not read {path.name}: {error}")
-        return []
+        return None
     return parse_tsv(process.stdout.decode("utf-8", "replace"))
 
 

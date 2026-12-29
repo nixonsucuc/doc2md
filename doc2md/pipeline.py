@@ -113,23 +113,26 @@ def convert(
             raise ConversionError(f"could not read {source.name}: {error}") from error
         classify_figures(document)
         read_figures(document, settings)
-        discard_decoration(document)
+        discard_decoration(document, images)
         diagrams = find_diagrams(document)
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
         for _, pages in document.files:
             strip_furniture(pages)
+        if images.unread:
+            names = ", ".join(dict.fromkeys(name or "unnamed" for name in images.unread))
+            document.warnings.append(f"{counted(len(images.unread), 'image')} could not be opened: {names}")
+        if outcome.undescribed:
+            document.warnings.append(
+                f"{counted(outcome.undescribed, 'diagram')} not described: {outcome.explanation}"
+            )
         markdown = assemble(document, settings.vision_model)
-
-    warnings = [*document.warnings]
-    if outcome.undescribed:
-        warnings.append(f"{counted(outcome.undescribed, 'diagram')} not described: {outcome.explanation}")
 
     result = Result(
         source=str(source),
         markdown=str(destination.markdown),
         pages=len(document.pages),
         pages_read_by_ocr=sum(figure.kind is Kind.SCAN for figure in document.figures),
-        images=sum(figure.kind is not Kind.SCAN for figure in document.figures),
+        images=sum(figure.kind not in (Kind.SCAN, Kind.DECORATION) for figure in document.figures),
         diagrams_described=outcome.described,
         diagrams_reused=outcome.reused,
         diagrams_undescribed=outcome.undescribed,
@@ -138,7 +141,7 @@ def convert(
         tokens=outcome.tokens,
         daily_budget=settings.vision_daily_budget,
         seconds=round(time.monotonic() - started, 1),
-        warnings=warnings,
+        warnings=document.warnings,
     )
     destination.markdown.parent.mkdir(parents=True, exist_ok=True)
     destination.markdown.write_text(markdown, "utf-8")
@@ -173,10 +176,15 @@ def read_figures(document: Document, settings: Settings) -> None:
     readings = ocr.read_images(
         [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages
     )
+    failed = 0
     for figure in readable:
+        was_read = figure.path in readings
         figure.reading = readings.get(figure.path, [])
         if figure.kind is Kind.FLAT_ART:
-            figure.kind = Kind.TEXT if figure.reading else Kind.DECORATION
+            figure.kind = Kind.DECORATION if was_read and not figure.reading else Kind.TEXT
+        failed += not was_read and figure.kind is not Kind.SCAN
+    if failed:
+        document.warnings.append(f"OCR failed on {counted(failed, 'image')}")
 
     for name, pages in document.files:
         blank = [
@@ -195,7 +203,9 @@ def find_diagrams(document: Document) -> list[Figure]:
     return [figure for figure in document.figures if figure.kind is Kind.DIAGRAM]
 
 
-def discard_decoration(document: Document) -> None:
+def discard_decoration(document: Document, images: ImageFolder) -> None:
     for figure in document.figures:
         if figure.kind is Kind.DECORATION:
             figure.path.unlink(missing_ok=True)
+    if images.path.is_dir() and not any(images.path.iterdir()):
+        images.path.rmdir()

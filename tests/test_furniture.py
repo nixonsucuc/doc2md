@@ -12,6 +12,14 @@ def scan(*edges, body="body text of this page"):
     return Page(facsimile=Figure(Path("scan"), kind=Kind.SCAN, reading=reading), unit=Unit.PAGE)
 
 
+def typed(*lines):
+    return Page(
+        text="\n\n".join(text for text, *_ in lines),
+        lines=[line(text, bottom=bottom, height=height[0] if height else 0.013) for text, bottom, *height in lines],
+        unit=Unit.PAGE,
+    )
+
+
 def strip(pages):
     strip_furniture(pages)
     return [(page.printed_number, page.text or reflow(page.facsimile.reading)) for page in pages]
@@ -33,6 +41,10 @@ class ScannedPages(unittest.TestCase):
         pages = [Page(facsimile=Figure(Path("scan"), reading=column("closing words", "x", top=0.05)), unit=Unit.PAGE) for _ in range(4)]
         self.assertTrue(all("closing words" in text for _, text in strip(pages)))
 
+    def test_body_text_that_matches_the_header_stays(self):
+        pages = [scan("Overview", body="Overview") for _ in range(3)]
+        self.assertEqual(strip(pages)[0][1], "Overview")
+
 
 class PrintedNumbers(unittest.TestCase):
     def numbers(self, *printed):
@@ -53,5 +65,36 @@ class PrintedNumbers(unittest.TestCase):
 
 class TextPages(unittest.TestCase):
     def test_repeated_first_and_last_lines_go(self):
-        pages = [Page(text=f"Annual Review\n\nBody {name}\n\n{number}", unit=Unit.PAGE) for name, number in (("a", 7), ("b", 8), ("c", 9))]
+        pages = [
+            typed(("Annual Review", 0.96), (f"Body {name}", 0.8), (str(number), 0.04))
+            for name, number in (("a", 7), ("b", 8), ("c", 9))
+        ]
         self.assertEqual(strip(pages), [("7", "Body a"), ("8", "Body b"), ("9", "Body c")])
+
+    def test_a_page_number_above_the_margin_goes_only_if_it_counts_pages(self):
+        for step, expected in ((1, ["", "", ""]), (100, ["100", "200", "300"])):
+            pages = [typed(("Body", 0.8), (str(number * step), 0.11)) for number in (1, 2, 3)]
+            self.assertEqual([text.removeprefix("Body").strip() for _, text in strip(pages)], expected)
+
+    def test_numbered_chapters_and_totals_stay(self):
+        pages = [
+            typed((f"Chapter {number}", 0.93, 0.03), ("Body", 0.8), ("Body", 0.7), (f"Total {number}00", 0.6))
+            for number in (1, 2, 3, 4)
+        ]
+        self.assertEqual(strip(pages)[2], ("", "Chapter 3\n\nBody\n\nBody\n\nTotal 300"))
+
+    def test_a_header_the_parser_already_dropped_does_not_cost_a_heading(self):
+        pages = [typed(("Overview", 0.96), ("Overview", 0.8), ("Body", 0.7)) for _ in range(3)]
+        for page in pages:
+            page.text = "# Overview\n\nBody"
+        self.assertEqual(strip(pages)[0], ("", "# Overview\n\nBody"))
+
+    def test_an_underlined_header_goes(self):
+        pages = [typed(("Form 9", 0.96), ("Body", 0.7)) for _ in range(3)]
+        for page in pages:
+            page.text = "<u>Form 9</u>\n\nBody"
+        self.assertEqual(strip(pages)[0][1], "Body")
+
+    def test_only_the_line_in_the_margin_goes(self):
+        pages = [typed(("Overview", 0.96), ("Overview", 0.8), ("Body", 0.7)) for _ in range(3)]
+        self.assertEqual(strip(pages)[0], ("", "Overview\n\nBody"))

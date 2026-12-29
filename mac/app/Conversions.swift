@@ -16,6 +16,7 @@ struct Outcome: Decodable {
 
     var file: URL { URL(filePath: markdown) }
     var awaitsApproval: Bool { undescribedReason == "approval" }
+    var unansweredWarnings: [String] { awaitsApproval ? Array(warnings.dropLast()) : warnings }
 
     var summary: String {
         var facts = [counted(pages, "page")]

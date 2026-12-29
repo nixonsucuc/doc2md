@@ -91,15 +91,40 @@ def illustrated_pdf(path: Path) -> Path:
     return path
 
 
-def drawn_diagram_pdf(path: Path) -> Path:
-    pdf = fitz.open()
-    page = pdf.new_page()
+def draw_diagram(page: fitz.Page) -> None:
     for index in range(24):
         page.draw_circle((60 + (index % 6) * 80, 80 + (index // 6) * 90), 20)
     for index, label in enumerate(["Mission", "People", "Money", "Places", "Hiring", "Training", "Grants", "Theatre"]):
         page.insert_text((40 + (index % 4) * 120, 500 + (index // 4) * 60), label, fontsize=12)
+
+
+def drawn_diagram_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    page = pdf.new_page()
+    draw_diagram(page)
     page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(30, 480, 110, 510), "uri": "https://example.com/mission"})
     pdf.save(path)
+    return path
+
+
+def repeated_diagram_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    for _ in range(2):
+        draw_diagram(pdf.new_page())
+    pdf.save(path)
+    return path
+
+
+def epub(path: Path, chapters: dict[str, str], images: dict[str, Image.Image]) -> Path:
+    items = "".join(f'<item id="c{index}" href="{name}"/>' for index, name in enumerate(chapters))
+    spine = "".join(f'<itemref idref="c{index}"/>' for index in range(len(chapters)))
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("META-INF/container.xml", '<container><rootfile full-path="OEBPS/content.opf"/></container>')
+        archive.writestr("OEBPS/content.opf", f"<package><manifest>{items}</manifest><spine>{spine}</spine></package>")
+        for name, body in chapters.items():
+            archive.writestr(f"OEBPS/{name}", f"<html><body>{body}</body></html>")
+        for name, image in images.items():
+            archive.writestr(f"OEBPS/{name}", png(image))
     return path
 
 
@@ -109,6 +134,27 @@ def linked_pdf(path: Path, title: str = "") -> Path:
     page.insert_text((72, 100), "Schedule a consultation today", fontsize=12)
     page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, 88, 240, 104), "uri": "https://example.com/book"})
     pdf.set_metadata({"title": title})
+    pdf.save(path)
+    return path
+
+
+def linked_words_pdf(path: Path, links: dict[str, str]) -> Path:
+    pdf = fitz.open()
+    page = pdf.new_page()
+    for row, (word, url) in enumerate(links.items()):
+        top = 100 + row * 60
+        page.insert_text((72, top), word, fontsize=12)
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, top - 12, 200, top + 4), "uri": url})
+    pdf.save(path)
+    return path
+
+
+def chapters_pdf(path: Path) -> Path:
+    pdf = fitz.open()
+    for number in range(1, 5):
+        page = pdf.new_page()
+        page.insert_text((72, 50), f"Chapter {number}", fontsize=22)
+        page.insert_textbox(fitz.Rect(72, 90, 520, 300), BODY * 2, fontsize=12)
     pdf.save(path)
     return path
 
