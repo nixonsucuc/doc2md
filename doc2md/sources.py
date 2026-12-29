@@ -302,7 +302,10 @@ def sort_parts(part: EmailMessage) -> tuple[list[str], list[EmailMessage]]:
     kind = part.get_content_type()
     if kind not in ("text/plain", "text/html") or part.is_attachment() or part.get_filename():
         return [], [part]
-    content = part.get_content()
+    try:
+        content = part.get_content()
+    except LookupError:
+        content = decode(part.get_payload(decode=True) or b"")
     if kind == "text/html":
         content = to_markdown(content.encode("utf-8"), ".html")
     return [content.strip()] if content.strip() else [], []

@@ -170,12 +170,15 @@ def is_drawn_as_diagram(sheet: pymupdf.Page, layout: list[Region]) -> bool:
 
 def cut_out(sheet: pymupdf.Page, region: Region, folder: ImageFolder, seen: set[bytes]) -> Figure | None:
     placed = [image for image in sheet.get_image_info(xrefs=True) if region.area.intersects(image["bbox"])]
-    data = original(sheet, region, placed) or picture(sheet, region.area, "jpeg" if placed else "png")
+    data, label = original(sheet, region, placed), f"page{sheet.number + 1}"
+    figure = folder.add(data, label) if data else None
+    if figure is None:
+        data = picture(sheet, region.area, "jpeg" if placed else "png")
+        figure = folder.add(data, label)
     fingerprint = hashlib.sha256(data).digest()
     if fingerprint in seen and not region.lines:
         return None
     seen.add(fingerprint)
-    figure = folder.add(data, f"page{sheet.number + 1}")
     figure.reading = list(region.lines)
     figure.is_pasted = bool(placed)
     covered = sum(abs(pymupdf.Rect(image["bbox"]) & region.area) for image in placed)

@@ -92,6 +92,10 @@ class Losses(support.Isolated):
         markdown = self.mail(message)
         self.assertIn("Plain words\n\nOther markup", markdown)
 
+    def test_email_with_an_unknown_encoding_is_still_read(self):
+        (self.tmp / "b.eml").write_bytes(b'Content-Type: text/plain; charset="unknown-8bit"\n\nCaf\xe9 at noon')
+        self.assertIn("Caf\u00e9 at noon", self.convert(self.tmp / "b.eml")[1])
+
     def test_email_alternative_appears_once_unless_the_versions_differ(self):
         same = EmailMessage()
         same.set_content("Revenue was 1200.")

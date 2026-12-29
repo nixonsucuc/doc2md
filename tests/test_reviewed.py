@@ -114,6 +114,13 @@ class Pictures(Drawn):
         self.configure(send_pasted_pictures=True)
         self.assertEqual(self.convert(source)[0].diagrams_described, 1)
 
+    def test_a_stored_picture_that_cannot_be_opened_is_drawn_instead(self):
+        def paste(sheet):
+            self.prose(sheet)
+            sheet.insert_image(pymupdf.Rect(100, 420, 400, 620), stream=fixtures.png(fixtures.gradient_photo()))
+        self.enter(mock.patch("doc2md.pdf.original", return_value=b"not a picture"))
+        self.assertEqual(self.convert(self.page(paste), use_vision=False)[0].images, 1)
+
     def test_a_receipt_alone_on_a_page_is_a_scan_and_never_leaves(self):
         self.ocr_returns(column("Total", "12.50", "Cash", "Change", "Thanks"))
         receipt = fixtures.png(fixtures.text_image("Total 12.50", "Cash", size=(400, 700)))
