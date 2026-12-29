@@ -107,9 +107,7 @@ struct DiagramSettings: View {
                 }
             } footer: {
                 HStack {
-                    Text(service.isKnown && store.apiKey.isEmpty
-                        ? "Without a key, nothing is sent and diagrams stay as images."
-                        : "Only diagrams go to \(service.name), never photos or scanned pages.")
+                    Text(whereDiagramsGo)
                     Spacer()
                     if let page = service.keysPage { Link("Get an API key", destination: page) }
                 }
@@ -132,6 +130,12 @@ struct DiagramSettings: View {
     private let own = "own"
 
     private var service: Service { store.service }
+
+    private var whereDiagramsGo: String {
+        if service.isKnown && store.apiKey.isEmpty { return "Without a key, nothing is sent and diagrams stay as images." }
+        if service.name == "localhost" { return "Diagrams are described on this Mac. Nothing is sent online." }
+        return "Only diagrams go to \(service.name), never photos or scanned pages."
+    }
 
     private var choice: Binding<String> {
         Binding(
