@@ -122,6 +122,8 @@ struct JobRow: View {
             Text("Waiting").foregroundStyle(.secondary)
         case .converting:
             Text(job.approved ? "Describing diagrams…" : job.readsAsScan ? "Reading every page as a scan…" : "Converting…").foregroundStyle(.secondary)
+        case .preparing:
+            Text("macOS is preparing its text reader. This can take a few minutes the first time.").foregroundStyle(.secondary)
         case .failed(let message):
             Notice(message, systemImage: "xmark.octagon.fill", tint: .red)
         case .finished(let outcome):
@@ -140,7 +142,7 @@ struct JobRow: View {
         switch job.state {
         case .waiting:
             EmptyView()
-        case .converting:
+        case .converting, .preparing:
             ProgressView().controlSize(.small)
         case .failed:
             Button("Remove from List", systemImage: "xmark", action: remove)

@@ -3,11 +3,15 @@ import json
 import logging
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from .model import counted
 from .pipeline import ConversionError, Result, convert
 from .settings import DEFAULTS, Settings
+
+PREPARING = "macOS is preparing its text reader. This can take a few minutes the first time."
+ERASE_LINE = "\r\033[K"
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -42,6 +46,7 @@ def main(arguments: list[str] | None = None) -> int:
                 approve_vision=options.vision_ok,
                 keep_scans=options.keep_page_scans,
                 as_scan=options.as_scan,
+                on_preparing=partial(report_preparing, file) if options.progress else show_preparing,
             )
         except ConversionError as error:
             failures += 1
@@ -56,6 +61,17 @@ def main(arguments: list[str] | None = None) -> int:
             print(summary(result), file=sys.stderr)
             print(result.markdown, flush=True)
     return 1 if failures else 0
+
+
+def report_preparing(file: Path, preparing: bool) -> None:
+    print(json.dumps({"source": str(file), "preparing": preparing}, ensure_ascii=False), flush=True)
+
+
+def show_preparing(preparing: bool) -> None:
+    if sys.stderr.isatty():
+        print(PREPARING if preparing else ERASE_LINE, end="", file=sys.stderr, flush=True)
+    elif preparing:
+        print(PREPARING, file=sys.stderr, flush=True)
 
 
 def count(text: str) -> int:
@@ -85,6 +101,8 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     parser.add_argument("--as-scan", action="store_true", help="read every PDF page as an image, for files whose text comes out scrambled")
     parser.add_argument("--keep-page-scans", action="store_true", help="save and link the image of each scanned page")
     parser.add_argument("--json", action="store_true", help="print one JSON summary per file for scripts")
+    parser.add_argument("--progress", action="store_true",
+                        help="also print a JSON line when macOS starts and stops preparing its text reader, for scripts")
     parser.add_argument("-v", "--verbose", action="store_true", help="show conversion progress")
     return parser
 

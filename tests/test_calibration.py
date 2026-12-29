@@ -6,7 +6,7 @@ from doc2md import classify, furniture, layout, ocr, pdf, pipeline, sources
 
 DOCUMENT = Path(__file__).parent.parent / "docs" / "calibration.md"
 ROW = re.compile(r"^\| `(\w+)` \| ([\d.]+) \|", re.MULTILINE)
-UNCALIBRATED = {"APPLE_VISION_TIMEOUT", "APPLE_VISION_BATCH", "TESSERACT_TIMEOUT", "PAGE_GRID", "NESTING"}
+UNCALIBRATED = {"APPLE_VISION_TIMEOUT", "APPLE_VISION_PREPARATION_TIMEOUT", "APPLE_VISION_BATCH", "TESSERACT_TIMEOUT", "PAGE_GRID", "NESTING"}
 
 
 class Calibration(unittest.TestCase):

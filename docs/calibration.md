@@ -94,6 +94,9 @@ Repetition is the only evidence. By position alone, a real heading (`MAKE YOU LA
 |---|---|---|
 | `TESSERACT_MIN_SHORT_SIDE` | 1000 | A 604×401 clipping gave 0 characters, and 1,120 when doubled. |
 | `TESSERACT_MAX_UPSCALE` | 3 | Bounds the cost. |
+| `APPLE_VISION_USUAL_WAIT` | 10 | Seconds to the first page of text. Usual: 0.5–0.8 for a 1700×2200 page, 2.1 for 8500×8800. The first run of a new helper, four times: 62 to 79, and about 210 on a busy 8 GB Mac (29 December 2026, macOS 27.3). |
+
+The first run of a new helper is slow because macOS prepares its text reader for that program. All of that wait falls before the first page comes back, even when that page is blank, so silence before any output is the signal. The 300-second limit on a batch starts only once the first page is back.
 
 Twelve synthetic pages, each a ruled 12×4 table of short words and codes, 576 cells (28 December 2026, macOS 27.3):
 
@@ -116,7 +119,7 @@ Four generated diagrams, 16 boxes and 18 to 23 arrows each, 81 arrows a round (2
 
 With the earlier prompt and its own default thinking level, Flash-Lite found 77 of 81 and got 8 wrong, so doc2md always asks for `high`. Every current Gemini model accepts that level.
 
-The default is a name Google moves to each new release, so it does not go out of date. Requests go through Google's OpenAI-style address, checked on 29 December 2026 with a drawn chart: 17 of 17 arrows, none wrong, 4,912 tokens. Its answer repeats the moving name rather than the release behind it; OpenRouter's documentation says it returns the model used, which has not been checked here. `gemini-helium` is the more accurate choice when a wait is fine.
+The default is a name Google moves to each new release, so it does not go out of date. Requests go through Google's OpenAI-style address, checked on 29 December 2026 with a drawn chart: 17 of 17 arrows, none wrong, 4,912 tokens. Its answer repeats the moving name rather than the release behind it; OpenRouter names the exact release: `~google/gemini-helium-latest` answered as `google/gemini-helium`, also 17 of 17, 2,459 tokens, about one US cent. `gemini-helium` is the more accurate choice when a wait is fine.
 
 Simple charts cost about 2,000 tokens and dense diagrams 5,000 or more. The estimate shown before sending starts at 4,500 and then follows what your diagrams cost.
 

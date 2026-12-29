@@ -36,6 +36,10 @@ func counted(_ number: Int, _ noun: String) -> String {
     "\(number.formatted()) \(noun)\(number == 1 ? "" : "s")"
 }
 
+struct Preparation: Decodable {
+    let preparing: Bool
+}
+
 struct Failure: Decodable, Error {
     let error: String
 }
@@ -45,6 +49,7 @@ final class Job: Identifiable {
     enum State {
         case waiting
         case converting
+        case preparing
         case finished(Outcome)
         case failed(String)
     }
@@ -139,7 +144,9 @@ final class Conversions {
                 let job = queue.removeFirst()
                 job.state = .converting
                 do {
-                    job.state = .finished(try await Engine.convert(job.source, approved: job.approved, readsAsScan: job.readsAsScan, key: (preferences.service.keyVariable, preferences.apiKey)))
+                    job.state = .finished(try await Engine.convert(
+                        job.source, approved: job.approved, readsAsScan: job.readsAsScan, key: (preferences.service.keyVariable, preferences.apiKey)
+                    ) { job.state = $0 ? .preparing : .converting })
                     if job.copiesWhenDone { Task { await job.copyMarkdown() } }
                 } catch let failure as Failure {
                     job.state = .failed(failure.error)
@@ -170,7 +177,7 @@ extension Job {
 
     var isPending: Bool {
         switch state {
-        case .waiting, .converting: true
+        case .waiting, .converting, .preparing: true
         case .finished, .failed: false
         }
     }
@@ -178,12 +185,14 @@ extension Job {
 
 enum Engine {
     @concurrent
-    static func convert(_ file: URL, approved: Bool, readsAsScan: Bool, key: (variable: String, value: String)) async throws -> Outcome {
+    static func convert(
+        _ file: URL, approved: Bool, readsAsScan: Bool, key: (variable: String, value: String), onPreparing: @MainActor (Bool) -> Void
+    ) async throws -> Outcome {
         let missingPart = Failure(error: "Part of doc2md is missing. Install it again.")
         guard let launcher = Bundle.main.url(forResource: "doc2md", withExtension: nil) else { throw missingPart }
         let process = Process()
         process.executableURL = launcher
-        process.arguments = ["--json"] + (approved ? ["--vision-ok"] : []) + (readsAsScan ? ["--as-scan"] : []) + ["--", file.path]
+        process.arguments = ["--json", "--progress"] + (approved ? ["--vision-ok"] : []) + (readsAsScan ? ["--as-scan"] : []) + ["--", file.path]
 
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -198,11 +207,17 @@ enum Engine {
         } catch {
             throw missingPart
         }
-        let data = try output.fileHandleForReading.readToEnd() ?? Data()
-        process.waitUntilExit()
-
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var data = Data()
+        for try await byte in output.fileHandleForReading.bytes {
+            data.append(byte)
+            guard byte == UInt8(ascii: "\n"), let step = try? decoder.decode(Preparation.self, from: data) else { continue }
+            await onPreparing(step.preparing)
+            data.removeAll()
+        }
+        process.waitUntilExit()
+
         if let outcome = try? decoder.decode(Outcome.self, from: data) { return outcome }
         if let failure = try? decoder.decode(Failure.self, from: data) { throw failure }
         let shellCouldNotRunCommand: ClosedRange<Int32> = 126...127

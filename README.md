@@ -50,9 +50,12 @@ cat "$(doc2md report.pdf)"           # stdout prints only the Markdown file path
 | `--service` | Choose who describes diagrams: `google`, `openrouter` or an address. |
 | `-m`, `--model` | Pick another model. |
 | `--keep-page-scans` | Save and link scanned page images. |
+| `--progress` | For scripts: also print a JSON line when macOS starts and stops preparing its text reader. |
 | `-v`, `--verbose` | Show progress. |
 
 Exit status is 1 if any file fails; the rest still convert.
+
+The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second.
 
 ## Diagram descriptions
 

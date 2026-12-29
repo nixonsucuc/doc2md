@@ -96,6 +96,7 @@ def convert(
     approve_vision: bool = False,
     keep_scans: bool = False,
     as_scan: bool = False,
+    on_preparing: ocr.OnPreparing = ocr.ignore,
 ) -> Result:
     started = time.monotonic()
     settings = settings or Settings.load()
@@ -119,7 +120,7 @@ def convert(
         except Exception as error:
             raise ConversionError(f"Could not read {source.name}: {error}") from error
         classify_figures(document)
-        read_figures(document, settings)
+        read_figures(document, settings, on_preparing)
         discard_decoration(document, images)
         diagrams = find_diagrams(document)
         outcome = vision.describe(diagrams, settings, enabled=use_vision and settings.vision_enabled, approved=approve_vision)
@@ -169,7 +170,7 @@ def classify_figures(document: Document) -> None:
                 figure.kind = Kind.TEXT
 
 
-def read_figures(document: Document, settings: Settings) -> None:
+def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPreparing) -> None:
     readable = [
         figure for page in document.pages for figure in page.all_figures
         if figure.kind in (Kind.SCAN, Kind.TEXT, Kind.FLAT_ART)
@@ -184,7 +185,7 @@ def read_figures(document: Document, settings: Settings) -> None:
         return
 
     readings = ocr.read_images(
-        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages
+        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, on_preparing
     )
     failed = 0
     for figure in readable:
