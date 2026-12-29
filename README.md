@@ -75,8 +75,8 @@ Descriptions are kept in `~/.config/doc2md/descriptions`. Delete the folder to c
 
 ## Built on
 
-[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PyMuPDF](https://pymupdf.readthedocs.io/), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed; **PyMuPDF is AGPL-3.0 or commercial**, which matters if you distribute it. `mac/build.sh --standalone` packages an app for Apple silicon that needs no Python; as a whole that app is under AGPL-3.0.
+[pdf-inspector](https://github.com/firecrawl/pdf-inspector), [MarkItDown](https://github.com/microsoft/markitdown), [PDFium](https://pdfium.googlesource.com/pdfium/) through [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [Apple Vision](https://developer.apple.com/documentation/vision), [Tesseract](https://github.com/tesseract-ocr/tesseract), [Pillow](https://pillow.readthedocs.io/) and [google-genai](https://github.com/googleapis/python-genai). MIT licensed. `mac/build.sh --standalone` packages an app for Apple silicon that needs no Python.
 
 ## Contributing
 
-`python3 -m unittest discover -s tests -t .` runs in seconds with no network calls. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).
+Install with `pip3 install -e ".[test]"`; `python3 -m unittest discover -s tests -t .` then runs in seconds with no network calls. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).

@@ -76,9 +76,8 @@ sign() {
 }
 
 check_standalone() {
-  local home="$WORK/empty-home" sample="$WORK/sample.pdf"
+  local home="$WORK/empty-home" sample="$HERE/../tests/sample.pdf"
   mkdir -p "$home"
-  (cd "$HERE/.." && "$APP/Contents/Resources/python/bin/python3" -B -c "import sys, pathlib; from tests import fixtures; fixtures.illustrated_pdf(pathlib.Path(sys.argv[1]))" "$sample")
   env -i HOME="$home" TMPDIR="$home" PATH=/usr/bin:/bin "$APP/Contents/Resources/doc2md" --no-vision "$sample" >/dev/null
   grep -q 'Quarterly report' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read a sample PDF."
   grep -q 'INVOICE 4250' "$home/Downloads/doc2md/sample/sample.md" || fail "The packaged app did not read the text inside a picture."
@@ -107,7 +106,7 @@ package_standalone() {
   rm -rf "$library"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$library"/site-packages/pip* "$resources"/python/{include,share} "$resources"/python/lib/{tcl*,tk*,itcl*,thread*,libtcl*,libtk*} "$library"/lib-dynload/_tkinter*
   find "$resources/python/bin" ! -name python3 ! -name python3.13 ! -type d -delete
   rm -rf "$resources"/python/lib/{libpython*,pkgconfig}
-  rm -rf "$library"/site-packages/{onnxruntime,magika,numpy,networkx,sympy,mpmath,pymupdf4llm}{,-*} "$library"/site-packages/pymupdf/{layout,mupdf-devel} "$library"/site-packages/doc2md-*/direct_url.json
+  rm -rf "$library"/site-packages/{onnxruntime,magika,numpy,networkx,sympy,mpmath}{,-*} "$library"/site-packages/doc2md-*/direct_url.json
   find "$library/site-packages" -type d -name tests -prune -exec rm -rf {} +
   "$resources/python/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$library" >/dev/null || true
   mv "$WORK/doc2md-ocr" "$APP/Contents/MacOS/doc2md-ocr"

@@ -132,6 +132,36 @@ def epub(path: Path, chapters: dict[str, str], images: dict[str, Image.Image]) -
     return path
 
 
+def locked_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 100), "Private", fontsize=12)
+    pdf.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="sesame", owner_pw="sesame")
+    return path
+
+
+def filled_form_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    field = pymupdf.Widget()
+    field.field_name, field.field_type = "name", pymupdf.PDF_WIDGET_TYPE_TEXT
+    field.field_value, field.rect, field.text_fontsize = "Ana", pymupdf.Rect(72, 72, 400, 172), 60
+    pdf.new_page().add_widget(field)
+    pdf.save(path)
+    return path
+
+
+def dotted_pdf(path: Path) -> Path:
+    pdf = pymupdf.open()
+    for number in range(4):
+        page = pdf.new_page()
+        page.insert_text((72, 40), "ANNUAL REVIEW", fontsize=9)
+        for row in range(30):
+            page.insert_text((72, 90 + row * 20), f"Entry {number}{row:02}", fontsize=12)
+            page.insert_text((200, 90 + row * 20), "." * 60, fontsize=12)
+            page.insert_text((450, 90 + row * 20), "." * 9, fontsize=12)
+    pdf.save(path)
+    return path
+
+
 def linked_pdf(path: Path, title: str = "") -> Path:
     pdf = pymupdf.open()
     page = pdf.new_page()

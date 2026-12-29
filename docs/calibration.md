@@ -44,7 +44,7 @@ Lines inside a recognised table do not count as labels, so a table is never sent
 |---|---|---|
 | `DIAGRAM_MIN_DRAWINGS` | 20 | Vector roadmap 49 drawings; ordinary brochures 13 and 5. |
 | `DIAGRAM_MIN_LINES` | 8 | Fewer lines cannot be scrambled. |
-| `DIAGRAM_MAX_LINE_LENGTH` | 20.0 | Roadmap 12.8 characters a line; brochures 28.7 and 43.5. |
+| `DIAGRAM_MAX_LINE_LENGTH` | 20.0 | Roadmap 12.8 characters a line; brochures 28.7 and 43.5. A line is built from characters at their font size, not from PDFium's own text boxes: those split at every font change and measured ordinary pages of papers at 13 to 20. |
 | `DIAGRAM_MAX_IMAGES` | 2 | Brochures hold 6 to 8. |
 | `ANCHOR_MAX_LENGTH` | 80 | Longer text under a link is the paragraph, not its label. |
 | `ANCHOR_MAX_STRAY_LETTERS` | 1 | Scrambled anchors are full of single letters. |

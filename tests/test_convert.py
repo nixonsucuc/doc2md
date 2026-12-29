@@ -11,8 +11,11 @@ from pathlib import Path
 from unittest import mock
 
 import pymupdf
+from PIL import Image
 
 from doc2md import ConversionError
+from doc2md.images import ImageFolder
+from doc2md.pdf import read_pdf
 from tests import fixtures
 from tests.support import LABELS, Isolated, column, line
 
@@ -117,6 +120,22 @@ class Pdf(Isolated):
         self.assertEqual(result.pages_read_by_ocr, 4)
         self.assertIn("What the page shows", markdown)
         self.assertNotIn("three new markets", markdown)
+
+    def test_a_locked_pdf_says_so(self):
+        with self.assertRaisesRegex(ConversionError, "password-protected"):
+            self.convert(fixtures.locked_pdf(self.tmp / "locked.pdf"))
+
+    def test_rows_of_dots_do_not_hide_the_running_head(self):
+        _, markdown = self.convert(fixtures.dotted_pdf(self.tmp / "dotted.pdf"))
+        self.assertIn("Entry 312", markdown)
+        self.assertNotIn("ANNUAL REVIEW", markdown)
+
+    def test_what_was_typed_into_a_form_is_in_the_picture_of_the_page(self):
+        folder = ImageFolder(self.tmp / "scans")
+        page = read_pdf(fixtures.filled_form_pdf(self.tmp / "form.pdf"), folder, folder, as_scan=True).pages[0]
+        with Image.open(page.facsimile.path) as picture:
+            darkest, _ = picture.convert("L").getextrema()
+        self.assertLess(darkest, 60)
 
     def test_a_broken_pdf_fails_plainly(self):
         source = self.tmp / "broken.pdf"
