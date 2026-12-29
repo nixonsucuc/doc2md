@@ -2,7 +2,7 @@
 
 **Turn documents and scans into clean Markdown for ChatGPT, Claude or your notes.**
 
-doc2md is a free Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python and no AI models to download. When it knows it could not read something, it says so inside the file.
+doc2md is a free, open-source Mac app and command-line tool that keeps structure, tables and page numbers intact. It runs on your Mac with no Python and no AI models to download. When it knows it could not read something, it says so inside the file.
 
 <img src="docs/app.png" width="520" alt="The doc2md window listing a scanned report, a spreadsheet and an email, each converted and ready to copy">
 
@@ -121,6 +121,14 @@ cat "$(doc2md report.pdf)"           # stdout prints only the Markdown file path
 
 Exit status is 1 if any file fails; the rest still convert.
 
+### In Claude Code, Codex and other agents
+
+```bash
+npx skills add nixonsucuc/doc2md
+```
+
+This teaches your coding agent to read PDFs, scans and Office files through doc2md, which it needs installed first.
+
 The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second. PDFs take about a fifth of a second per page.
 
 ## Diagram descriptions
@@ -163,4 +171,10 @@ doc2md's own code is under the MIT licence. The Mac app also contains PyMuPDF an
 
 ## Contributing
 
-Install with `pip3 install -e .`. Run `python3 -m unittest discover -s tests -t .` to run the test suite in seconds with no network calls. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).
+doc2md is fully open source, and contributions are welcome: bug reports, a file that converts badly, better wording or a whole new platform.
+
+**A Windows version would be great.** The command line is plain Python, but it has not been tested on Windows, and it needs an app and a built-in text reader there. If you want to take it on, start with [this issue](https://github.com/nixonsucuc/doc2md/issues/6).
+
+Opened a pull request and want me to look? Mention [@NixonSucuc](https://x.com/NixonSucuc) on X.
+
+To set up, run `pip3 install -e .`, then `python3 -m unittest discover -s tests -t .` for the tests, which take seconds and make no network calls. Two house rules: no code comments, and anything doc2md knows it could not read must be named in the file. Thresholds and measurements live in [docs/calibration.md](docs/calibration.md).
