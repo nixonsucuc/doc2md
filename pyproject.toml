@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,12 +11,12 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "charset-normalizer",
-    "markitdown[docx,pptx,outlook]>=0.1.7",
+    "markitdown[docx,pptx,outlook]>=0.1.10",
     "olefile",
-    "openpyxl>=3.1",
+    "openpyxl>=3.1.5",
     "Pillow",
     "pymupdf==2.3.*",
-    "pypdfium2>=5.16",
+    "pypdfium2>=5.16.1",
     "requests",
 ]
 
