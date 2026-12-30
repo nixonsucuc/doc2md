@@ -129,7 +129,7 @@ npx skills add nixonsucuc/doc2md
 
 This teaches your coding agent to read PDFs, scans and Office files through doc2md, which it needs installed first.
 
-The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second. PDFs take about a fifth of a second per page.
+The first scan can take a few minutes while macOS prepares its text reader. doc2md says so while you wait. Later scans start in about a second. If the reader does not start, doc2md uses Tesseract when it is installed, says so in the file, and leaves Apple's reader alone for 10 minutes. PDFs take about a fifth of a second per page.
 
 ## Diagram descriptions
 

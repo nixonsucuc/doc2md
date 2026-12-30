@@ -5,6 +5,7 @@ import os
 import select
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
@@ -21,6 +22,7 @@ APPLE_VISION_TIMEOUT = 300
 APPLE_VISION_PREPARATION_TIMEOUT = 1800
 APPLE_VISION_USUAL_WAIT = 10
 APPLE_VISION_BATCH = 16
+APPLE_VISION_REST = 600
 CYRILLIC_LANGUAGES = {"bul", "rus", "srp", "ukr"}
 LATIN_LOOKALIKES = str.maketrans("АВЕЗКМНОРСТХаеорсух", "ABE3KMHOPCTXaeopcyx")
 BROKEN_HYPHEN = {"\ufffe": "-"}
@@ -35,36 +37,100 @@ def ignore(preparing: bool) -> None:
     pass
 
 
+class DidNotStart(Exception):
+    pass
+
+
 def read_images(
-    paths: list[Path], engine: str, languages: str, on_preparing: OnPreparing = ignore,
+    paths: list[Path], engine: str, languages: str, state: Path,
+    on_preparing: OnPreparing = ignore, on_not_starting: Callable[[], None] = lambda: None,
 ) -> dict[Path, Reading]:
     readings: dict[Path, Reading] = {}
-    if engine != "tesseract" and os.access(APPLE_VISION, os.X_OK):
-        readings = read_with_apple_vision(paths, languages, on_preparing)
-        refused = [path for path in paths if path not in readings]
-        if refused:
-            readings |= read_with_apple_vision(refused, languages, ignore)
+    if has_apple_vision(engine) and is_resting(state):
+        on_not_starting()
+    elif has_apple_vision(engine):
+        try:
+            readings = read_twice_with_apple_vision(paths, languages, on_preparing, has_fallback=has_tesseract(engine))
+        except DidNotStart:
+            rest(state)
+            on_not_starting()
     unread = [path for path in paths if not readings.get(path)]
-    if unread and engine != "vision" and shutil.which("tesseract"):
+    if unread and has_tesseract(engine):
         readings |= read_with_tesseract(unread, languages)
     return readings
 
 
 def available(engine: str) -> bool:
-    has_apple_vision = engine != "tesseract" and os.access(APPLE_VISION, os.X_OK)
-    has_tesseract = engine != "vision" and shutil.which("tesseract") is not None
-    return has_apple_vision or has_tesseract
+    return has_apple_vision(engine) or has_tesseract(engine)
+
+
+def has_apple_vision(engine: str) -> bool:
+    return engine != "tesseract" and os.access(APPLE_VISION, os.X_OK)
+
+
+def has_tesseract(engine: str) -> bool:
+    return engine != "vision" and shutil.which("tesseract") is not None
+
+
+def failure_mark(state: Path) -> Path:
+    return state / "text-reader-failed"
+
+
+def is_resting(state: Path) -> bool:
+    try:
+        failed_at = failure_mark(state).stat().st_mtime
+        rebuilt_at = APPLE_VISION.stat().st_mtime
+    except OSError:
+        return False
+    return rebuilt_at < failed_at and 0 <= time.time() - failed_at < APPLE_VISION_REST
+
+
+def rest(state: Path) -> None:
+    try:
+        state.mkdir(parents=True, exist_ok=True)
+        failure_mark(state).touch()
+    except OSError as error:
+        logger.warning(f"Could not remember that Apple Vision did not start ({error}).")
+
+
+def read_twice_with_apple_vision(
+    paths: list[Path], languages: str, on_preparing: OnPreparing, has_fallback: bool,
+) -> dict[Path, Reading]:
+    try:
+        readings = read_with_apple_vision(paths, languages, on_preparing)
+    except DidNotStart:
+        if has_fallback:
+            raise
+        readings = read_with_apple_vision(paths, languages, on_preparing)
+        if not readings:
+            raise
+        return readings
+    refused = [path for path in paths if path not in readings]
+    if refused:
+        try:
+            readings |= read_with_apple_vision(refused, languages, ignore)
+        except DidNotStart:
+            if not readings:
+                raise
+    return readings
 
 
 def read_with_apple_vision(paths: list[Path], languages: str, on_preparing: OnPreparing) -> dict[Path, Reading]:
     readings = {}
+    waits = []
+
+    def announce(preparing: bool) -> None:
+        waits.append(preparing)
+        on_preparing(preparing)
+
     repairs = str.maketrans(BROKEN_HYPHEN)
     if not CYRILLIC_LANGUAGES & set(languages.split("+")):
         repairs |= LATIN_LOOKALIKES
     for start in range(0, len(paths), APPLE_VISION_BATCH):
         batch = paths[start:start + APPLE_VISION_BATCH]
+        crashed = False
         try:
-            process = run_apple_vision([languages, *batch], ignore if readings else on_preparing)
+            process = run_apple_vision([languages, *batch], ignore if readings else announce)
             for output in process.stdout.splitlines():
                 page = json.loads(output.translate(repairs))
                 readings[batch[page["index"]]] = weave(page["lines"], page["tables"])
@@ -73,6 +139,10 @@ def read_with_apple_vision(paths: list[Path], languages: str, on_preparing: OnPr
             process.check_returncode()
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             logger.warning(f"Apple Vision could not run ({error}). Rebuild it with mac/build.sh.")
+            crashed = True
+        if waits and not readings:
+            raise DidNotStart
+        if crashed:
             break
         logger.info(f"  Read {start + len(batch)} of {len(paths)} images")
     return readings
