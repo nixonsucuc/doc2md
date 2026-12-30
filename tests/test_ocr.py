@@ -88,9 +88,9 @@ class AppleVisionHelper(Isolated):
             _, readings = self.announcements(script, pages=2)
         self.assertEqual([reading[0].text for reading in readings.values()], ["kept", "kept"])
 
-    def reader_that_never_starts(self, engine, pages=1):
+    def reader_that_never_starts(self, engine, pages=1, second_wait=1.2):
         binary = self.tmp / "helper"
-        binary.write_text(f"#!/bin/sh\necho started >> '{self.tmp}/starts'\nsleep 1.2\necho 'no reader' >&2\n")
+        binary.write_text(f"#!/bin/sh\n[ -e '{self.tmp}/starts' ] && wait={second_wait} || wait=1.2\necho started >> '{self.tmp}/starts'\nsleep $wait\necho 'no reader' >&2\n")
         binary.chmod(0o755)
         os.utime(binary, (0, 0))
         self.enter(mock.patch.multiple(ocr, APPLE_VISION=binary, APPLE_VISION_USUAL_WAIT=1))
@@ -117,6 +117,20 @@ class AppleVisionHelper(Isolated):
         read, heard = self.reader_that_never_starts("vision")
         self.assertEqual(read(), {})
         self.assertEqual((self.starts(), heard), (2, [True, False] * 2))
+        self.assertTrue(ocr.is_resting(self.tmp))
+
+    def test_a_second_start_that_fails_at_once_also_counts(self):
+        read, _ = self.reader_that_never_starts("vision", second_wait=0)
+        self.assertEqual(read(), {})
+        self.assertTrue(ocr.is_resting(self.tmp))
+
+    def test_a_slow_refusal_keeps_the_pages_already_read(self):
+        page = json.dumps(self.page(("kept", [0, 0, 1, 1])))
+        script = f"case \"$*\" in *' 0.png'*) echo '{page}' ;; *) sleep 1.3 ;; esac; echo '1.png: refused' >&2"
+        with self.assertLogs("doc2md", "WARNING"):
+            _, readings = self.announcements(script, pages=2)
+        self.assertEqual([path.name for path in readings], ["0.png"])
+        self.assertFalse(ocr.failure_mark(self.tmp).exists())
 
     def test_the_next_documents_do_not_wait_until_the_rest_is_over_or_the_helper_is_rebuilt(self):
         read, _ = self.reader_that_never_starts("auto")
@@ -132,15 +146,21 @@ class AppleVisionHelper(Isolated):
         read()
         self.assertEqual(self.starts(), 3)
 
-    def test_the_report_says_that_the_reader_is_not_starting(self):
+    def test_the_report_says_that_the_reader_is_not_starting_and_what_was_used(self):
         self.reader_that_never_starts("auto")
-        ocr.rest(self.settings.state)
-        for engine, expected in (("auto", "read with Tesseract"), ("vision", "no other reader")):
+        scan = self.save("scan.png", fixtures.text_image("INVOICE 4250"))
+        for engine, expected in (("auto", "It used Tesseract"), ("auto", "It used Tesseract"), ("vision", "set it to auto")):
             self.configure(ocr_engine=engine)
-            result, markdown = self.convert(self.save(f"{engine}.png", fixtures.text_image("INVOICE 4250")))
-            warning = next(warning for warning in result.warnings if "not starting" in warning)
-            self.assertIn(expected, warning)
+            result, markdown = self.convert(scan)
+            self.assertIn(expected, next(warning for warning in result.warnings if "not starting" in warning))
             self.assertIn("not starting", markdown)
+            self.assertEqual("kept" in markdown, engine == "auto")
+
+    def test_the_report_says_so_even_when_the_failure_cannot_be_remembered(self):
+        self.reader_that_never_starts("auto")
+        self.settings.state.write_text("not a folder")
+        result, _ = self.convert(self.save("scan.png", fixtures.text_image("INVOICE 4250")))
+        self.assertTrue(any("not starting" in warning for warning in result.warnings))
 
     def test_cyrillic_lookalikes_are_latin_unless_cyrillic_was_asked_for(self):
         page = self.page(("А6 НЗ", [0, 0, 1, 1]))

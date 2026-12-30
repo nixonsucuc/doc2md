@@ -66,7 +66,7 @@ class CommandLine(Isolated):
                 self.assertEqual(self.service.call_args.args[1], model)
 
     def first_scan(self, *arguments):
-        def read(paths, engine, languages, state, on_preparing):
+        def read(paths, engine, languages, state, on_preparing, on_not_starting):
             on_preparing(True)
             on_preparing(False)
             return {path: LABELS for path in paths}

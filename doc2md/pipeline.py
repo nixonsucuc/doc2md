@@ -196,18 +196,17 @@ def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPre
         )
         return
 
-    readings = ocr.read_images(
-        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, settings.state, on_preparing
-    )
-    if ocr.has_apple_vision(settings.ocr_engine) and ocr.is_resting(settings.state):
-        substitute = (
-            "were read with Tesseract, which loses tables" if ocr.has_tesseract(settings.ocr_engine)
-            else "had no other reader; installing Tesseract adds one"
-        )
+    def warn_not_starting() -> None:
         document.warnings.append(
-            f"Apple's text reader is not starting, so {counted(len(readable), 'image')} {substitute}. "
+            f"Apple's text reader is not starting, so doc2md did without it for {counted(len(readable), 'image')}. "
+            f"{instead_of_apple_vision(settings.ocr_engine)}. "
             f"doc2md tries it again after {ocr.APPLE_VISION_REST // 60} minutes; restarting the Mac may help"
         )
+
+    readings = ocr.read_images(
+        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, settings.state,
+        on_preparing, warn_not_starting,
+    )
     failed = 0
     for figure in readable:
         was_read = figure.path in readings
@@ -226,6 +225,14 @@ def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPre
         if blank:
             place = f" of {name}" if name else ""
             document.warnings.append(f"No text found on scanned page {', '.join(blank)}{place}")
+
+
+def instead_of_apple_vision(engine: str) -> str:
+    if ocr.has_tesseract(engine):
+        return "It used Tesseract, which loses tables"
+    if engine == "vision":
+        return "The ocr_engine setting allows no other reader; set it to auto to use Tesseract"
+    return "Installing Tesseract adds a second reader"
 
 
 def find_diagrams(document: Document) -> list[Figure]:

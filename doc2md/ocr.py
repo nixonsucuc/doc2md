@@ -42,14 +42,18 @@ class DidNotStart(Exception):
 
 
 def read_images(
-    paths: list[Path], engine: str, languages: str, state: Path, on_preparing: OnPreparing = ignore,
+    paths: list[Path], engine: str, languages: str, state: Path,
+    on_preparing: OnPreparing = ignore, on_not_starting: Callable[[], None] = lambda: None,
 ) -> dict[Path, Reading]:
     readings: dict[Path, Reading] = {}
-    if has_apple_vision(engine) and not is_resting(state):
+    if has_apple_vision(engine) and is_resting(state):
+        on_not_starting()
+    elif has_apple_vision(engine):
         try:
             readings = read_twice_with_apple_vision(paths, languages, on_preparing, has_fallback=has_tesseract(engine))
         except DidNotStart:
             rest(state)
+            on_not_starting()
     unread = [path for path in paths if not readings.get(path)]
     if unread and has_tesseract(engine):
         readings |= read_with_tesseract(unread, languages)
@@ -97,10 +101,17 @@ def read_twice_with_apple_vision(
     except DidNotStart:
         if has_fallback:
             raise
-        return read_with_apple_vision(paths, languages, on_preparing)
+        readings = read_with_apple_vision(paths, languages, on_preparing)
+        if not readings:
+            raise
+        return readings
     refused = [path for path in paths if path not in readings]
     if refused:
-        readings |= read_with_apple_vision(refused, languages, ignore)
+        try:
+            readings |= read_with_apple_vision(refused, languages, ignore)
+        except DidNotStart:
+            if not readings:
+                raise
     return readings
 
 
