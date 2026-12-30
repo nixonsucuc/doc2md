@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doc2md"
-version = "1.0.0"
+version = "1.0.1"
 description = "Turn documents and scans into citable Markdown for language models, with scanned tables intact and unread parts named."
 license = "MIT"
 readme = "README.md"
