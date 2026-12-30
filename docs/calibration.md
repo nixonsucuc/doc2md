@@ -131,8 +131,9 @@ Repetition is the only evidence. By position alone, a real heading (`MAKE YOU LA
 | `TESSERACT_MIN_SHORT_SIDE` | 1000 | A 604×401 clipping gave 0 characters, and 1,120 when doubled. |
 | `TESSERACT_MAX_UPSCALE` | 3 | Bounds the cost. |
 | `APPLE_VISION_USUAL_WAIT` | 10 | Seconds to the first page of text. Usual: 0.5–0.8 for a 1700×2200 page, 2.1 for 8500×8800. The first run of a new helper, four times: 62 to 79, and about 210 on a busy 8 GB Mac (29 December 2026, macOS 27.3). |
+| `APPLE_VISION_REST` | 600 | Seconds without trying a reader that did not start. A failed start took 51 to 56 seconds in six timed runs, and macOS logged the same error over more than five hours (29 December 2026, macOS 27.3). |
 
-The first run of a new helper is slow because macOS prepares its text reader for that program. All of that wait falls before the first page comes back, even when that page is blank, so silence before any output is the signal. The 300-second limit on a batch starts only once the first page is back.
+The first run of a new helper is slow because macOS prepares its text reader for that program. All of that wait falls before the first page comes back, even when that page is blank, so silence before any output is the signal. When that silence ends without a page, the reader did not start. Every image in the process fails with it, and so does a 12-line program that only calls Apple Vision. The 300-second limit on a batch starts only once the first page is back.
 
 Twelve synthetic pages, each a ruled 12×4 table of short words and codes, 576 cells (28 December 2026, macOS 27.3):
 

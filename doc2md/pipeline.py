@@ -197,8 +197,17 @@ def read_figures(document: Document, settings: Settings, on_preparing: ocr.OnPre
         return
 
     readings = ocr.read_images(
-        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, on_preparing
+        [figure.path for figure in readable], settings.ocr_engine, settings.ocr_languages, settings.state, on_preparing
     )
+    if ocr.has_apple_vision(settings.ocr_engine) and ocr.is_resting(settings.state):
+        substitute = (
+            "were read with Tesseract, which loses tables" if ocr.has_tesseract(settings.ocr_engine)
+            else "had no other reader; installing Tesseract adds one"
+        )
+        document.warnings.append(
+            f"Apple's text reader is not starting, so {counted(len(readable), 'image')} {substitute}. "
+            f"doc2md tries it again after {ocr.APPLE_VISION_REST // 60} minutes; restarting the Mac may help"
+        )
     failed = 0
     for figure in readable:
         was_read = figure.path in readings

@@ -92,6 +92,7 @@ convert_sample() {
     env -i HOME="$1" TMPDIR="$1" PATH=/usr/bin:/bin sandbox-exec -p '(version 1)(allow default)(deny network*)' \
       "$APP/Contents/Resources/doc2md" --no-vision "$HERE/../tests/sample.pdf" >/dev/null
     grep -q 'Could not read text' "$1/Downloads/doc2md/sample/sample.md" || return 0
+    rm -rf "$1/.config"
     echo "Apple Vision is not ready for a new helper yet (attempt $attempt of 5)."
   done
   fail "Apple Vision could not read the picture in the sample PDF."

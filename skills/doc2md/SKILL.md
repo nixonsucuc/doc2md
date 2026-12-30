@@ -17,7 +17,7 @@ doc2md report.pdf --no-vision --json -o <temporary folder>
 - `--json` prints one summary per file. `markdown` is the path of the result and `warnings` lists what could not be read.
 - Leave `-o` out when the user wants to keep the file: it then goes to `~/Downloads/doc2md`.
 - `--as-scan` rereads a PDF from its page images. Use it when the text comes out scrambled.
-- The first scan on a Mac can take a few minutes while macOS prepares its text reader.
+- The first scan on a Mac can take a few minutes while macOS prepares its text reader. A warning that Apple's text reader is not starting means pictures were read less well or not at all.
 
 ## Use the result
 

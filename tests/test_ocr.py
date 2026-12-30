@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,7 +24,7 @@ class AppleVisionHelper(Isolated):
     def read(self, *pages, languages="eng+spa", engine="vision"):
         binary = helper(self.tmp / "helper", *pages)
         with mock.patch.object(ocr, "APPLE_VISION", binary):
-            return ocr.read_images([Path("a.png")], engine, languages).get(Path("a.png"))
+            return ocr.read_images([Path("a.png")], engine, languages, self.tmp).get(Path("a.png"))
 
     def page(self, *lines, tables=()):
         return {"index": 0, "lines": [{"text": text, "box": box} for text, box in lines], "tables": list(tables)}
@@ -49,7 +50,7 @@ class AppleVisionHelper(Isolated):
         binary.write_text("#!/bin/sh\necho 'a.png: no such image' >&2\nexit 1\n")
         binary.chmod(0o755)
         with mock.patch.object(ocr, "APPLE_VISION", binary), self.assertLogs("doc2md", "WARNING") as logs:
-            self.assertEqual(ocr.read_images([Path("a.png")], "vision", "eng"), {})
+            self.assertEqual(ocr.read_images([Path("a.png")], "vision", "eng", self.tmp), {})
         self.assertIn("no such image", logs.output[0])
 
     def announcements(self, script, pages=1):
@@ -58,7 +59,7 @@ class AppleVisionHelper(Isolated):
         binary.chmod(0o755)
         paths, heard = [Path(f"{number}.png") for number in range(pages)], []
         with mock.patch.multiple(ocr, APPLE_VISION=binary, APPLE_VISION_USUAL_WAIT=1, APPLE_VISION_TIMEOUT=1.5):
-            return heard, ocr.read_images(paths, "vision", "eng", heard.append)
+            return heard, ocr.read_images(paths, "vision", "eng", self.tmp, heard.append)
 
     def test_a_long_silence_before_the_first_page_is_announced_and_never_cut_off(self):
         heard, readings = self.announcements(f"sleep 2; echo '{json.dumps(self.page())}'")
@@ -87,6 +88,60 @@ class AppleVisionHelper(Isolated):
             _, readings = self.announcements(script, pages=2)
         self.assertEqual([reading[0].text for reading in readings.values()], ["kept", "kept"])
 
+    def reader_that_never_starts(self, engine, pages=1):
+        binary = self.tmp / "helper"
+        binary.write_text(f"#!/bin/sh\necho started >> '{self.tmp}/starts'\nsleep 1.2\necho 'no reader' >&2\n")
+        binary.chmod(0o755)
+        os.utime(binary, (0, 0))
+        self.enter(mock.patch.multiple(ocr, APPLE_VISION=binary, APPLE_VISION_USUAL_WAIT=1))
+        self.enter(mock.patch.object(ocr, "read_with_tesseract", lambda paths, _: {path: [Line("kept", 0, 0, 1, 1)] for path in paths}))
+        self.enter(mock.patch.object(ocr, "has_tesseract", lambda engine: engine != "vision"))
+        paths, heard = [Path(f"{number}.png") for number in range(pages)], []
+
+        def read():
+            with self.assertLogs("doc2md", "WARNING"):
+                ocr.logger.warning("")
+                return ocr.read_images(paths, engine, "eng", self.tmp, heard.append)
+
+        return read, heard
+
+    def starts(self):
+        return len((self.tmp / "starts").read_text().splitlines())
+
+    def test_a_reader_that_never_starts_gives_way_to_tesseract_after_one_wait(self):
+        read, heard = self.reader_that_never_starts("auto", pages=ocr.APPLE_VISION_BATCH + 1)
+        self.assertEqual(len(read()), ocr.APPLE_VISION_BATCH + 1)
+        self.assertEqual((self.starts(), heard), (1, [True, False]))
+
+    def test_without_tesseract_it_gets_a_second_chance_and_both_waits_are_announced(self):
+        read, heard = self.reader_that_never_starts("vision")
+        self.assertEqual(read(), {})
+        self.assertEqual((self.starts(), heard), (2, [True, False] * 2))
+
+    def test_the_next_documents_do_not_wait_until_the_rest_is_over_or_the_helper_is_rebuilt(self):
+        read, _ = self.reader_that_never_starts("auto")
+        read()
+        read()
+        self.assertEqual(self.starts(), 1)
+        failed_at = time.time() - ocr.APPLE_VISION_REST - 1
+        os.utime(ocr.failure_mark(self.tmp), (failed_at, failed_at))
+        read()
+        self.assertEqual(self.starts(), 2)
+        os.utime(ocr.APPLE_VISION)
+        os.utime(ocr.failure_mark(self.tmp), (time.time() - 5,) * 2)
+        read()
+        self.assertEqual(self.starts(), 3)
+
+    def test_the_report_says_that_the_reader_is_not_starting(self):
+        self.reader_that_never_starts("auto")
+        ocr.rest(self.settings.state)
+        for engine, expected in (("auto", "read with Tesseract"), ("vision", "no other reader")):
+            self.configure(ocr_engine=engine)
+            result, markdown = self.convert(self.save(f"{engine}.png", fixtures.text_image("INVOICE 4250")))
+            warning = next(warning for warning in result.warnings if "not starting" in warning)
+            self.assertIn(expected, warning)
+            self.assertIn("not starting", markdown)
+
     def test_cyrillic_lookalikes_are_latin_unless_cyrillic_was_asked_for(self):
         page = self.page(("А6 НЗ", [0, 0, 1, 1]))
         self.assertEqual(self.read(page)[0].text, "A6 H3")
@@ -101,7 +156,7 @@ class AppleVisionHelper(Isolated):
 class Tesseract(Isolated):
     def read(self, image):
         path = self.save("image.png", image)
-        return reflow(ocr.read_images([path], "tesseract", "eng+spa")[path])
+        return reflow(ocr.read_images([path], "tesseract", "eng+spa", self.tmp)[path])
 
     def test_lines_and_layout(self):
         text = self.read(fixtures.text_image("the invoice total for March", "was 4250 dollars"))
@@ -126,5 +181,5 @@ class AppleVision(Isolated):
                     page.draw_rect(box)
                     page.insert_text((box.x0 + 6, box.y0 + 19), cell, fontsize=12)
             page.get_pixmap(dpi=200).save(self.tmp / "table.png")
-        reading = ocr.read_images([self.tmp / "table.png"], "vision", "eng+spa")[self.tmp / "table.png"]
+        reading = ocr.read_images([self.tmp / "table.png"], "vision", "eng+spa", self.tmp)[self.tmp / "table.png"]
         self.assertEqual(reading, [Table((("Region", "Units", "Growth"), ("North", "1200", "12%"), ("South", "980", "8%")))])
